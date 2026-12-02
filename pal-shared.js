@@ -26,7 +26,7 @@ window.PAL_CONFIG = {
   // Edge Function. Edit this one value here, once — you do NOT
   // need to re-enter it every time a new fantasy-football-tracker.html
   // is delivered.
-  FF_PROXY_KEY: 'K9v#R2m!X7p@L4q$T8wZ',
+  FF_PROXY_KEY: 'zarsor-0tUsma-vamboj',
 
   // ── Film & TV Tracker — TMDB credentials ─────────────────────
   // TMDB_READ_TOKEN (v4 auth, Bearer token) is what film-tv-tracker.html
@@ -1695,6 +1695,7 @@ window.PalShared = (function () {
     if (!info || !info.id || info.version == null || info.version === '') return false;
     var parts = []; (Array.isArray(info.parts) ? info.parts : []).slice(0, 6).forEach(function (p) { var c = cleanPart(p); if (c) parts.push(c); });
     _appInfo = { id: clipS(info.id, 24), name: clipS(info.name || info.id, 40), version: clipS(String(info.version).replace(/^v/i, ''), 24), parts: parts };
+    try { if (window.PalXmas && window.PalXmas.start) window.PalXmas.start(_appInfo.id); } catch (e) {}   // 1.12.0: Xmas overlay picks the app's look from its id
     return true;
   }
   function appAddPart(p) {
@@ -1706,10 +1707,481 @@ window.PalShared = (function () {
   function appGet() { return _appInfo ? { id: _appInfo.id, name: _appInfo.name, version: _appInfo.version, parts: _appInfo.parts.map(function (x) { return { id: x.id, name: x.name, version: x.version }; }) } : null; }
   function appLabel() { return _appInfo ? _appInfo.name + ' v' + _appInfo.version : ''; }
 
-  api.VERSION = '1.11.0';
-  api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0' };
+  api.VERSION = '1.12.0';
+  api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
   api.fmtDate = fmtDate; api.fmtDateTime = fmtDateTime; api.parseDate = parseDate; api.ukDateInputs = ukDateInputs;
   return api;
+})();
+
+// SECTION 6 of 6 — PalXmas 1.0.0 (Xmas mode: one system-wide switch, a dated season, a decoration overlay per app)
+/**
+ * PalXmas 1.0.0 — system-wide Xmas mode. Presentation only: no app data, storage key of an app, sync, backup or contract is touched.
+ * - One setting for the whole suite, saved on this device (localStorage 'pal_xmas_cfg'): mode (auto | on | off), season start and end (month + day,
+ *   repeats every year; default 1 Dec to 5 Jan), falling snow on/off. The launcher's "Xmas mode" sheet (PalXmas.openSettings) edits it.
+ * - Every page that loads this library follows it: html.pal-xmas and body.xmas are set while Xmas mode is on (the Reading Tracker's bookcase
+ *   decorations key off body.xmas), and an overlay is drawn: a string of twinkling lights across the top with one hanging ornament that belongs
+ *   to the app, a Santa hat on the app's logo, and falling snow with a few motifs that belong to the app. Everything is pointer-events:none.
+ * - Light and dark: the page's own background decides (not just data-theme, because apps differ in which theme is their default), re-checked
+ *   when the theme changes, so lights, snow and wire are drawn for the theme that is showing.
+ * - Pages nested inside an app (?embedded=...) set the classes but draw nothing; the outer app's overlay already covers them.
+ * - Respects prefers-reduced-motion (no snow, no twinkle) and the browser's data-saver flag (no snow).
+ */
+(function () {
+  'use strict';
+  if (window.PalXmas) return;
+
+  var VERSION = '1.0.0', KEY = 'pal_xmas_cfg';
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var DIM = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  var DEF = { mode: 'auto', s: [12, 1], e: [1, 5], snow: true };
+
+  /* ── per-app looks: lights, hanging ornament, hat host, drifting motifs ── */
+  var APPS = {
+    launcher: { bulbs: ['#ff4d5a', '#ffd23f', '#3ddc6b', '#4cc9ff'], icon: 'tree', hat: ['.nl-mark'], motifs: ['🎁', '⭐', '🎄'],
+              gate: function () { var h = document.getElementById('home-screen'); return !h || h.classList.contains('visible'); } },   // snow only on Home: an open app draws its own
+    reading:  { bulbs: ['#f2c14e', '#ff4d5a', '#3ddc6b', '#ffffff'], icon: 'book', hat: ['.rt-logo'], motifs: ['📖', '🔖', '📚'] },
+    gym:      { bulbs: ['#ff7a45', '#ffd23f', '#3ddc6b', '#ff4d5a'], icon: 'dumbbell', hat: ['.logo .icon', '.logo'], motifs: ['🏋️', '🍬', '⛄'] },
+    budget:   { bulbs: ['#cbf55c', '#ffd23f', '#ff4d5a', '#4cc9ff'], icon: 'coin', hat: ['.logo-icon', '.logo'], motifs: ['🪙', '💷', '🎁'] },
+    gigs:     { bulbs: ['#ff6b9a', '#ffd23f', '#4cc9ff', '#a58bff'], icon: 'note', hat: ['.hdr-title'], hx: 12, motifs: ['🎸', '🎵', '🎤'] },
+    fantasy:  { bulbs: ['#37c97e', '#ffd23f', '#ff4d5a', '#4cc9ff'], icon: 'ball', hat: ['.nav-logo', '.nav-title'], motifs: ['⚽', '🥅', '🏆'] },
+    screen:   { bulbs: ['#8b7cff', '#ffd23f', '#ff4d5a', '#4cc9ff'], icon: 'clap', hat: ['.chrome h1 .logo', '.chrome h1'], motifs: ['🍿', '🎬', '⭐'] },
+    fortnight:{ bulbs: ['#4fd8cb', '#ffd23f', '#ff4d5a', '#f2a93b'], icon: 'wrench', hat: ['.logo-mark', '.logo'], motifs: ['🧰', '🔧', '⏰'] },
+    claims:   { bulbs: ['#ff8a6b', '#ffd23f', '#3ddc6b', '#4cc9ff'], icon: 'parcel', hat: ['.logo .pound', '.logo'], motifs: ['📦', '✉️', '🧾'] },
+    _:        { bulbs: ['#ff4d5a', '#ffd23f', '#3ddc6b', '#4cc9ff'], icon: 'tree', hat: [], motifs: ['🎁', '⭐'] }
+  };
+  /* Hanging ornaments, drawn in a 14 x 14 box. Fixed colours with a thin dark edge so they read on cream and on near-black. */
+  var ICONS = {
+    tree: '<path d="M7 1.2l4.4 5H9.1l3 3.8H8.4l.3 2.4H5.3l.3-2.4H1.9l3-3.8H2.6z" fill="#2e9d57" stroke="#14532d" stroke-width=".6"/><circle cx="7" cy="1.3" r="1.3" fill="#ffd23f"/>',
+    book: '<rect x="2" y="1" width="10" height="12" rx="1.3" fill="#c8323c" stroke="#6e1119" stroke-width=".6"/><rect x="3.8" y="3" width="6.4" height="2.4" rx=".4" fill="#fff6e0"/><rect x="2" y="1" width="2" height="12" fill="#8f1f29"/>',
+    dumbbell: '<rect x=".6" y="3.6" width="2.6" height="6.8" rx="1" fill="#d92b3a" stroke="#6e1119" stroke-width=".5"/><rect x="10.8" y="3.6" width="2.6" height="6.8" rx="1" fill="#d92b3a" stroke="#6e1119" stroke-width=".5"/><rect x="3" y="6" width="8" height="2" fill="#cfd3d8" stroke="#555" stroke-width=".4"/><rect x="2.4" y="4.6" width="1.4" height="4.8" fill="#8f1f29"/><rect x="10.2" y="4.6" width="1.4" height="4.8" fill="#8f1f29"/>',
+    coin: '<circle cx="7" cy="7" r="6.2" fill="#f2c14e" stroke="#9a6d06" stroke-width=".8"/><circle cx="7" cy="7" r="4.6" fill="none" stroke="#c9961a" stroke-width=".6"/><text x="7" y="10.2" font-size="8.6" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="700" fill="#7a5600">£</text>',
+    note: '<ellipse cx="4" cy="11" rx="2.5" ry="1.9" fill="#ff6b9a" stroke="#9c2150" stroke-width=".5"/><ellipse cx="11" cy="9.6" rx="2.5" ry="1.9" fill="#ff6b9a" stroke="#9c2150" stroke-width=".5"/><path d="M6.3 11V2.8L13.2 1.3v8.3" stroke="#d93a78" stroke-width="1.4" fill="none"/>',
+    ball: '<circle cx="7" cy="7" r="6.2" fill="#fff" stroke="#222" stroke-width=".8"/><path d="M7 3.6l2.5 1.8-.95 2.9H5.45L4.5 5.4z" fill="#222"/><path d="M7 3.6V1.2M9.5 5.4l2.3-.8M8.55 8.3l1.5 2M5.45 8.3l-1.5 2M4.5 5.4l-2.3-.8" stroke="#222" stroke-width=".6"/>',
+    clap: '<rect x="1" y="5.2" width="12" height="7.8" rx="1" fill="#2a2a33" stroke="#000" stroke-width=".5"/><path d="M1 2.6l11.2-1.6.7 3.4L1.7 6z" fill="#fff" stroke="#2a2a33" stroke-width=".6"/><path d="M3.6 2.3l1.7 3.4M7 1.8l1.7 3.4M10.2 1.4l1.4 3" stroke="#2a2a33" stroke-width="1"/>',
+    wrench: '<path d="M9.6 .9a3.6 3.6 0 0 0-3.1 5.2L1.4 11.2a1.5 1.5 0 0 0 2.1 2.1l5.1-5.1a3.6 3.6 0 0 0 4.8-3.5l-2.4 2.2-1.8-1.7 2.2-2.4A3.6 3.6 0 0 0 9.6.9z" fill="#4fd8cb" stroke="#0e6f66" stroke-width=".7"/>',
+    parcel: '<rect x="1.4" y="4.4" width="11.2" height="8.8" rx="1" fill="#ff8a6b" stroke="#a8401f" stroke-width=".6"/><rect x="6" y="4.4" width="2" height="8.8" fill="#fff"/><path d="M7 4.4C4.4 .4 1.8 3 7 4.4 12.2 3 9.6.4 7 4.4z" fill="#fff" stroke="#a8401f" stroke-width=".5"/>'
+  };
+  var HAT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 24"><path d="M3.5 19.5C5 6 12 1.5 20.5 2.6c-.6 6.4 2.2 11.2 5 16.9z" fill="#d92b3a" stroke="#7d1220" stroke-width="1"/><path d="M8 15c3-1 6-1.2 9.5-.4" stroke="#f26a77" stroke-width="1.2" fill="none" stroke-linecap="round" opacity=".7"/><rect x="1.2" y="17" width="25.6" height="6" rx="3" fill="#fff" stroke="#c9c2b4" stroke-width=".8"/><circle cx="21.5" cy="3.2" r="3.1" fill="#fff" stroke="#c9c2b4" stroke-width=".8"/></svg>';
+
+  /* ── small helpers ── */
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  function okMD(a) { return Array.isArray(a) && a.length === 2 && a[0] >= 1 && a[0] <= 12 && a[1] >= 1 && a[1] <= DIM[(a[0] | 0) - 1] && a[0] === (a[0] | 0) && a[1] === (a[1] | 0); }
+  function fmtMD(a) { return a[1] + ' ' + MON[a[0] - 1]; }
+  function reduced() { try { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } }
+  function saveData() { try { return !!(navigator.connection && navigator.connection.saveData); } catch (e) { return false; } }
+  function nested() { try { return /[?&]embedded=/.test(location.search); } catch (e) { return false; } }
+  function dayKey(now) { return now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate(); }
+
+  /* ── configuration ── */
+  function config() {
+    var o = null; try { o = JSON.parse(lsGet(KEY) || 'null'); } catch (e) { o = null; }
+    var c = { mode: DEF.mode, s: DEF.s.slice(), e: DEF.e.slice(), snow: DEF.snow };
+    if (o && typeof o === 'object') {
+      if (o.mode === 'on' || o.mode === 'off' || o.mode === 'auto') c.mode = o.mode;
+      if (okMD(o.s)) c.s = [o.s[0], o.s[1]];
+      if (okMD(o.e)) c.e = [o.e[0], o.e[1]];
+      if (o.snow === false) c.snow = false;
+    }
+    return c;
+  }
+  function inSeason(now, c) {
+    var m = (now.getMonth() + 1) * 100 + now.getDate(), s = c.s[0] * 100 + c.s[1], e = c.e[0] * 100 + c.e[1];
+    return s <= e ? (m >= s && m <= e) : (m >= s || m <= e);   // a season that runs over New Year (1 Dec to 5 Jan) wraps
+  }
+  function active(now) {
+    var c = config();
+    if (c.mode === 'on') return true;
+    if (c.mode === 'off') return false;
+    return inSeason(now || new Date(), c);
+  }
+  function daysToXmas(now) {
+    now = now || new Date();
+    return Math.round((Date.UTC(now.getFullYear(), 11, 25) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+  }
+  /* What the launcher shows while Xmas mode is on. Always correct for the date, never negative. */
+  function countdown(now) {
+    now = now || new Date();
+    var c = config(), m = now.getMonth() + 1, d = now.getDate(), n = daysToXmas(now);
+    var sub = c.mode === 'on' ? 'Xmas mode is always on' : c.mode === 'auto' ? 'Xmas mode until ' + fmtMD(c.e) : '';
+    if (m === 1) return { days: null, icon: '🎆', text: 'Happy New Year!', sub: sub };
+    if (m === 12 && d > 25) return { days: null, icon: d === 31 ? '🎆' : '🎁', text: d === 26 ? 'Boxing Day' : d === 31 ? 'New Year’s Eve' : 'Merry Christmas', sub: sub };
+    if (n === 0) return { days: 0, icon: '🎅', text: 'Merry Christmas!', sub: sub };
+    if (n === 1) return { days: 1, icon: '🎄', text: 'Christmas Eve · 1 sleep to go', sub: sub };
+    return { days: n, icon: '🎄', text: n + ' sleeps to Christmas', sub: sub };
+  }
+  function summary() {
+    var c = config();
+    if (c.mode === 'on') return 'Always on';
+    if (c.mode === 'off') return 'Off';
+    return 'Automatic · ' + fmtMD(c.s) + ' – ' + fmtMD(c.e);
+  }
+
+  /* ── state ── */
+  var S = { app: null, on: false, dark: true, sig: '', lights: null, cv: null, cx: null, hat: null, parts: [], sprites: {}, running: false, raf: 0, tmr: 0, w: 0, h: 0, dpr: 1, last: 0, styled: false, mo: null, hatTmr: 0, midTmr: 0, started: false };
+  var listeners = [];
+  function theme() { return APPS[S.app] || APPS._; }
+
+  function isDark() {
+    function lum(cs) {
+      var m = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+%?))?/.exec(cs || '');
+      if (!m) return null;
+      if (m[4] !== undefined && parseFloat(m[4]) < (m[4].indexOf('%') > 0 ? 50 : 0.5)) return null;
+      return (0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3]) / 255;
+    }
+    var l = null;
+    try { if (document.body) l = lum(getComputedStyle(document.body).backgroundColor); } catch (e) {}
+    if (l == null) { try { l = lum(getComputedStyle(document.documentElement).backgroundColor); } catch (e) {} }
+    if (l == null) {
+      var at = document.documentElement.getAttribute('data-theme');
+      if (at) return at !== 'light';
+      try { return !(window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches); } catch (e) { return true; }
+    }
+    return l < 0.5;
+  }
+
+  /* ── CSS ── */
+  var CSS = [
+    '.pxm-layer{position:fixed;left:0;right:0;pointer-events:none;-webkit-user-select:none;user-select:none}',
+    '#pxmLights{top:env(safe-area-inset-top,0px);height:22px;overflow:hidden;z-index:9000}',
+    '#pxmLights i{position:absolute;left:0;right:0;top:0;bottom:0;background-repeat:repeat-x;background-position:0 0;background-size:288px 22px}',
+    '#pxmLights i.e{animation:pxmA 1.7s ease-in-out infinite alternate}',
+    '#pxmLights i.o{animation:pxmA 1.7s ease-in-out infinite alternate-reverse}',
+    '@keyframes pxmA{from{opacity:.18}to{opacity:1}}',
+    '#pxmSnow{top:0;bottom:0;z-index:85}',
+    '.pxm-hat{position:absolute;display:block;pointer-events:none;z-index:3;transform:rotate(-14deg);transform-origin:70% 90%;background-repeat:no-repeat;background-position:center;background-size:contain}',
+    '@media (prefers-reduced-motion:reduce){#pxmLights i.e,#pxmLights i.o{animation:none;opacity:1}}',
+    '@media print{#pxmLights,#pxmSnow,.pxm-hat{display:none!important}}'
+  ].join('\n');
+  function ensureStyle() {
+    if (S.styled || !document.head) return;
+    var st = document.createElement('style'); st.id = 'pxmStyle'; st.textContent = CSS; document.head.appendChild(st); S.styled = true;
+  }
+
+  /* ── lights: one repeating 288 x 32 tile, three layers (wire + dim bulbs + ornament, even bulbs, odd bulbs) ── */
+  function bulbXY(i) { var k = Math.floor(i / 3), x = k * 48 + [10, 24, 38][i % 3], t = (x - k * 48) / 48; return [x, 1.5 + 25 * t * (1 - t)]; }
+  function tile(kind, th, dark) {
+    var out = '<svg xmlns="http://www.w3.org/2000/svg" width="288" height="22" viewBox="0 0 288 22">', i, p, col, bright, iconAt = 10;   // bulb 10 is the middle of arc 4: the ornament hangs there
+    if (kind === 'base') {
+      var d = 'M0 1.5'; for (i = 0; i < 6; i++) d += 'Q' + (i * 48 + 24) + ' 14 ' + (i * 48 + 48) + ' 1.5';
+      out += '<path d="' + d + '" fill="none" stroke="' + (dark ? '#3f8f56' : '#2a6a3c') + '" stroke-width="1.6" stroke-linecap="round"/>';
+    }
+    for (i = 0; i < 18; i++) {
+      p = bulbXY(i); col = th.bulbs[i % th.bulbs.length];
+      if (i === iconAt) {
+        if (kind === 'base') out += '<path d="M' + p[0] + ' ' + p[1] + 'V' + (p[1] + 1.6) + '" stroke="' + (dark ? '#9a9a9a' : '#555') + '" stroke-width=".8"/><g transform="translate(' + (p[0] - 5.5) + ' ' + (p[1] + 1.4) + ') scale(.79)">' + (ICONS[th.icon] || ICONS.tree) + '</g>';
+        continue;
+      }
+      bright = (kind === 'e' && i % 2 === 0) || (kind === 'o' && i % 2 === 1);
+      if (kind !== 'base' && !bright) continue;
+      out += '<rect x="' + (p[0] - 1.4) + '" y="' + (p[1] - .8) + '" width="2.8" height="3" rx=".6" fill="' + (dark ? '#1c2b21' : '#183423') + '"/>';
+      if (bright) out += '<circle cx="' + p[0] + '" cy="' + (p[1] + 4.4) + '" r="' + (dark ? 6.4 : 5.2) + '" fill="' + col + '" opacity="' + (dark ? '.3' : '.22') + '"/>';
+      out += '<ellipse cx="' + p[0] + '" cy="' + (p[1] + 4.4) + '" rx="2.3" ry="3.1" fill="' + col + '"' + (bright ? '' : ' opacity=".38"') + ' stroke="rgba(0,0,0,' + (dark ? '.35' : '.45') + ')" stroke-width=".5"/>';
+      if (bright) out += '<ellipse cx="' + (p[0] - .7) + '" cy="' + (p[1] + 3.3) + '" rx=".7" ry="1" fill="#fff" opacity=".6"/>';
+    }
+    return 'url("data:image/svg+xml,' + encodeURIComponent(out + '</svg>') + '")';
+  }
+  function paintLights() {
+    if (!S.lights) return;
+    var th = theme(), kids = S.lights.children;
+    kids[0].style.backgroundImage = tile('base', th, S.dark);
+    kids[1].style.backgroundImage = tile('e', th, S.dark);
+    kids[2].style.backgroundImage = tile('o', th, S.dark);
+  }
+  function buildLights() {
+    if (S.lights && S.lights.isConnected) return;
+    var el = document.createElement('div'); el.id = 'pxmLights'; el.className = 'pxm-layer'; el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<i class="b"></i><i class="e"></i><i class="o"></i>';
+    document.body.appendChild(el); S.lights = el; paintLights();
+  }
+
+  /* ── Santa hat on the app's logo ── */
+  function hatURL() { return 'url("data:image/svg+xml,' + encodeURIComponent(HAT_SVG) + '")'; }
+  function removeHat() {
+    var h = S.hat; S.hat = null;
+    if (!h) return;
+    var host = h.parentNode;
+    try { h.remove(); } catch (e) {}
+    try { if (host && host.getAttribute && host.getAttribute('data-pxm-rel')) { host.style.position = ''; host.removeAttribute('data-pxm-rel'); } } catch (e) {}
+  }
+  function placeHat() {
+    var th = theme(), sels = th.hat || [], host = null, i, el;
+    for (i = 0; i < sels.length; i++) { try { el = document.querySelector(sels[i]); } catch (e) { el = null; } if (el && el.offsetWidth > 0 && el.offsetHeight > 0) { host = el; break; } }
+    if (!host) { removeHat(); return; }
+    if (S.hat && S.hat.parentNode === host && S.hat.isConnected) return;
+    removeHat();
+    var cs = getComputedStyle(host);
+    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') return;   // would be clipped; better none than half a hat
+    if (cs.position === 'static') { host.style.position = 'relative'; host.setAttribute('data-pxm-rel', '1'); }
+    var w = host.offsetWidth, small = w <= 56, hs = small ? Math.round(Math.max(14, w * 0.8)) : 20;
+    var rt = host.getBoundingClientRect().top, left = small ? -Math.round(hs * 0.3) : (th.hx || 2), top = -Math.min(Math.round(hs * 0.6), Math.max(0, Math.round(rt)));   // never poke out of the top of the screen
+    var h = document.createElement('i'); h.className = 'pxm-hat'; h.setAttribute('aria-hidden', 'true');
+    h.style.cssText = 'width:' + hs + 'px;height:' + Math.round(hs * 0.86) + 'px;left:' + left + 'px;top:' + top + 'px;background-image:' + hatURL();
+    host.appendChild(h); S.hat = h;
+  }
+
+  /* ── snow and motifs ── */
+  function sprite(glyph, dpr) {
+    var key = glyph + '@' + dpr;
+    if (S.sprites[key]) return S.sprites[key];
+    var c = document.createElement('canvas'), px = Math.round(26 * dpr); c.width = c.height = px;
+    var x = c.getContext('2d'); x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = Math.round(19 * dpr) + 'px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+    x.fillText(glyph, px / 2, px / 2 + dpr);
+    return (S.sprites[key] = c);
+  }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function seed() {
+    var n = Math.max(26, Math.min(78, Math.round(S.w * S.h / 20000))), mot = theme().motifs || [], nm = Math.min(6, Math.max(2, Math.round(n / 12))), i, p;
+    S.parts = [];
+    for (i = 0; i < n; i++) {
+      p = { x: rnd(0, S.w), y: rnd(-S.h, S.h), r: rnd(1.3, 3.5), ph: rnd(0, 6.28), ps: rnd(0.008, 0.024), amp: rnd(6, 22), m: null, rot: 0, vr: 0 };
+      p.vy = 0.22 + p.r * 0.2 + rnd(0, 0.25);
+      if (i < nm && mot.length) { p.m = mot[i % mot.length]; p.vy = rnd(0.35, 0.7); p.rot = rnd(0, 6.28); p.vr = rnd(-0.012, 0.012); p.size = rnd(0.7, 1.05); p.amp = rnd(12, 30); }
+      S.parts.push(p);
+    }
+  }
+  function sizeCanvas() {
+    if (!S.cv) return;
+    S.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    S.w = window.innerWidth || document.documentElement.clientWidth; S.h = window.innerHeight || document.documentElement.clientHeight;
+    S.cv.width = Math.round(S.w * S.dpr); S.cv.height = Math.round(S.h * S.dpr);
+    S.cv.style.width = S.w + 'px'; S.cv.style.height = S.h + 'px';
+  }
+  function frame(ts) {
+    S.raf = 0; S.tmr = 0;
+    if (!S.cv || !S.on) { S.running = false; return; }
+    if (document.hidden) { S.running = false; return; }
+    var th = theme();
+    if (th.gate) { var g = false; try { g = !!th.gate(); } catch (e) { g = true; } if (!g) { S.cv.style.visibility = 'hidden'; S.tmr = setTimeout(function () { frame(performance.now()); }, 500); return; } }
+    S.cv.style.visibility = 'visible';
+    var dt = Math.min(48, ts - (S.last || ts)) / 16.67; S.last = ts;
+    var cx = S.cx, d = S.dpr, dark = S.dark, i, p, x;
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, S.cv.width, S.cv.height); cx.setTransform(d, 0, 0, d, 0, 0);
+    cx.lineWidth = 0.9;
+    for (i = 0; i < S.parts.length; i++) {
+      p = S.parts[i];
+      p.y += p.vy * dt; p.ph += p.ps * dt; p.rot += p.vr * dt;
+      if (p.y > S.h + 24) { p.y = -24; p.x = rnd(0, S.w); }
+      x = p.x + Math.sin(p.ph) * p.amp;
+      if (p.m) {
+        cx.save(); cx.translate(x, p.y); cx.rotate(p.rot); cx.globalAlpha = dark ? 0.95 : 0.9;
+        var sc = (p.size || 1), sp = sprite(p.m, d); cx.drawImage(sp, -13 * sc, -13 * sc, 26 * sc, 26 * sc); cx.restore();
+      } else {
+        cx.beginPath(); cx.arc(x, p.y, p.r, 0, 6.2832);
+        if (dark) { cx.fillStyle = 'rgba(255,255,255,' + (0.5 + p.r * 0.13).toFixed(2) + ')'; cx.fill(); }
+        else { cx.fillStyle = 'rgba(255,255,255,.96)'; cx.fill(); cx.strokeStyle = 'rgba(78,120,170,.6)'; cx.stroke(); }
+      }
+    }
+    S.raf = requestAnimationFrame(frame);
+  }
+  function snowGo() {
+    if (!S.cv || S.running) return;
+    S.running = true; S.last = 0; S.raf = requestAnimationFrame(frame);
+  }
+  function snowStart() {
+    if (S.cv || nested() || !document.body) return;   // a page nested in an app is covered by the outer app's snow
+    if (reduced() || saveData() || !config().snow) return;
+    var cv = document.createElement('canvas'); cv.id = 'pxmSnow'; cv.className = 'pxm-layer'; cv.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(cv); S.cv = cv; S.cx = cv.getContext('2d');
+    if (!S.cx) { cv.remove(); S.cv = null; return; }
+    sizeCanvas(); seed(); snowGo();
+  }
+  function snowStop() {
+    if (S.raf) cancelAnimationFrame(S.raf); if (S.tmr) clearTimeout(S.tmr);
+    S.raf = 0; S.tmr = 0; S.running = false;
+    if (S.cv) { try { S.cv.remove(); } catch (e) {} }
+    S.cv = null; S.cx = null; S.parts = [];
+  }
+
+  /* ── build / tear down the overlay ── */
+  function overlayOn() {
+    if (!document.body || nested()) return;
+    ensureStyle(); buildLights(); placeHat(); snowStart();
+    if (!S.hatTmr) S.hatTmr = setInterval(function () { if (S.on) placeHat(); }, 1500);   // a header that redraws itself loses the hat; put it back
+  }
+  function overlayOff() {
+    snowStop(); removeHat();
+    if (S.lights) { try { S.lights.remove(); } catch (e) {} S.lights = null; }
+    if (S.hatTmr) { clearInterval(S.hatTmr); S.hatTmr = 0; }
+  }
+  function classes() {
+    try {
+      document.documentElement.classList.toggle('pal-xmas', S.on);
+      if (document.body) document.body.classList.toggle('xmas', S.on);
+      document.documentElement.setAttribute('data-pxm-theme', S.dark ? 'dark' : 'light');
+    } catch (e) {}
+  }
+  function redetect() {
+    var d = isDark();
+    if (d === S.dark) return;
+    S.dark = d; classes(); if (S.on) paintLights();
+  }
+  function sync() {
+    var c = config(), a = active(), now = new Date(), sig = (a ? 1 : 0) + '|' + JSON.stringify(c) + '|' + dayKey(now), changed = S.sig !== '' && sig !== S.sig, snowWas = !!S.cv;   // the first run is not a change: listeners read the state themselves
+    S.sig = sig; S.on = a; S.dark = isDark();
+    classes();
+    if (a) {
+      overlayOn();
+      if (!c.snow && S.cv) snowStop();                 // snow switched off in the sheet
+      if (c.snow && !snowWas && !S.cv) snowStart();    // ...or back on
+    } else overlayOff();
+    if (a && S.lights) paintLights();
+    if (changed) listeners.slice().forEach(function (f) { try { f({ active: a, config: c }); } catch (e) {} });
+  }
+  function scheduleMidnight() {
+    clearTimeout(S.midTmr);
+    var n = new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 5);
+    S.midTmr = setTimeout(function () { sync(); scheduleMidnight(); }, Math.max(5000, next - n));
+  }
+  function start(appId) {
+    if (appId) S.app = String(appId);
+    if (S.started) { if (S.on) { paintLights(); placeHat(); if (S.cv) seed(); } return; }
+    S.started = true;
+    var go = function () {
+      sync(); scheduleMidnight();
+      try {
+        var mo = new MutationObserver(function () { clearTimeout(S.moT); S.moT = setTimeout(redetect, 80); });
+        mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+        if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+        S.mo = mo;
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  }
+
+  /* ── settings ── */
+  function broadcast() {
+    try {
+      var fr = document.getElementsByTagName('iframe'), i;
+      for (i = 0; i < fr.length; i++) { try { fr[i].contentWindow.postMessage({ type: 'PAL_XMAS' }, location.origin); } catch (e) {} }
+    } catch (e) {}
+  }
+  function setConfig(patch) {
+    var c = config(), k;
+    patch = patch || {};
+    if (patch.mode === 'on' || patch.mode === 'off' || patch.mode === 'auto') c.mode = patch.mode;
+    if (okMD(patch.s)) c.s = [patch.s[0], patch.s[1]];
+    if (okMD(patch.e)) c.e = [patch.e[0], patch.e[1]];
+    if (typeof patch.snow === 'boolean') c.snow = patch.snow;
+    lsSet(KEY, JSON.stringify(c));
+    sync(); broadcast();
+    return c;
+  }
+  function openSettings() {
+    var old = document.getElementById('pxmSet'); if (old) old.remove();
+    var prevFocus = document.activeElement;
+    function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
+    var FONT = 'font-family:var(--f,system-ui,sans-serif);';
+    var wrap = el('div', 'position:fixed;inset:0;z-index:30000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:12px;' + FONT);
+    wrap.id = 'pxmSet'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', 'Xmas mode');
+    var box = el('div', 'background:var(--surface,#1b1a22);color:var(--ink,#f5f2ea);border:1px solid var(--sep,#444);border-radius:20px;width:100%;max-width:420px;max-height:92vh;overflow:auto;padding:18px 18px calc(16px + env(safe-area-inset-bottom,0px));box-sizing:border-box');
+    var head = el('div', 'display:flex;align-items:center;gap:10px;margin-bottom:4px');
+    head.appendChild(el('span', 'font-size:24px', '🎄'));
+    head.appendChild(el('b', 'flex:1;font:700 17px var(--fd,var(--f,system-ui))', 'Xmas mode'));
+    var x = el('button', 'min-width:44px;min-height:44px;background:none;border:0;border-radius:10px;color:var(--ink3,#999);font:600 18px var(--f,system-ui);cursor:pointer', '✕'); x.type = 'button'; x.setAttribute('aria-label', 'Close');
+    head.appendChild(x); box.appendChild(head);
+    var status = el('div', 'font:500 13px/1.45 var(--f,system-ui);color:var(--ink2,#c9c6bd);margin:0 0 12px;padding:10px 12px;border-radius:12px;background:var(--surface2,rgba(127,127,127,.14))');
+    status.setAttribute('aria-live', 'polite'); box.appendChild(status);
+
+    function lbl(t) { return el('div', 'font:700 11px var(--f,system-ui);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3,#999);margin:14px 0 6px', t); }
+    box.appendChild(lbl('When'));
+    var modes = [['auto', 'Automatic', 'On between the dates below, every year'], ['on', 'Always on', 'Decorations stay up'], ['off', 'Off', 'No decorations anywhere']], radios = {};
+    modes.forEach(function (m) {
+      var row = el('label', 'display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 8px;border-radius:12px;cursor:pointer');
+      var r = document.createElement('input'); r.type = 'radio'; r.name = 'pxmMode'; r.value = m[0]; r.style.cssText = 'width:20px;height:20px;margin:0;flex:none;accent-color:#d92b3a';
+      var t = el('span', 'display:flex;flex-direction:column;flex:1;min-width:0'); t.appendChild(el('b', 'font:600 14px var(--f,system-ui)', m[1])); t.appendChild(el('small', 'font:400 12px var(--f,system-ui);color:var(--ink3,#999)', m[2]));
+      row.appendChild(r); row.appendChild(t); box.appendChild(row); radios[m[0]] = r;
+      r.addEventListener('change', function () { if (r.checked) { setConfig({ mode: m[0] }); refresh(); } });
+    });
+
+    var datesLbl = lbl('Automatic dates'); box.appendChild(datesLbl);
+    var SEL = 'min-height:44px;border-radius:10px;border:1px solid var(--sep,#555);background:var(--surface2,#26252e);color:var(--ink,#f5f2ea);font:500 15px var(--f,system-ui);padding:0 8px;box-sizing:border-box';
+    function mdPicker(label, key) {
+      var row = el('div', 'display:flex;align-items:center;gap:8px;margin-bottom:8px');
+      row.appendChild(el('span', 'width:56px;font:600 13px var(--f,system-ui);color:var(--ink2,#c9c6bd)', label));
+      var dsel = el('select', SEL + ';width:72px'), msel = el('select', SEL + ';flex:1;min-width:0');
+      dsel.setAttribute('aria-label', label + ' day'); msel.setAttribute('aria-label', label + ' month');
+      MONL.forEach(function (n, i) { var o = document.createElement('option'); o.value = i + 1; o.textContent = n; msel.appendChild(o); });
+      function fillDays(sel) {
+        var max = DIM[(+msel.value) - 1]; dsel.textContent = '';
+        for (var d = 1; d <= max; d++) { var o = document.createElement('option'); o.value = d; o.textContent = d; dsel.appendChild(o); }
+        dsel.value = String(Math.min(sel, max));
+      }
+      function load() { var c = config(); msel.value = String(c[key][0]); fillDays(c[key][1]); }
+      function save() { var p = {}; p[key] = [+msel.value, +dsel.value]; setConfig(p); refresh(); }
+      msel.addEventListener('change', function () { fillDays(+dsel.value || 1); save(); });
+      dsel.addEventListener('change', save);
+      row.appendChild(dsel); row.appendChild(msel); box.appendChild(row);
+      return { load: load, row: row, sels: [dsel, msel] };
+    }
+    var ps = mdPicker('Starts', 's'), pe = mdPicker('Ends', 'e');
+    var hint = el('div', 'font:400 12px/1.45 var(--f,system-ui);color:var(--ink3,#999);margin:2px 0 4px', 'Christmas Day (25 Dec) is what the countdown counts down to. Dates repeat every year; a season that crosses New Year (1 Dec to 5 Jan) works.');
+    box.appendChild(hint);
+
+    box.appendChild(lbl('Effects'));
+    var snowRow = el('label', 'display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 8px;border-radius:12px;cursor:pointer');
+    var snowCb = document.createElement('input'); snowCb.type = 'checkbox'; snowCb.style.cssText = 'width:20px;height:20px;margin:0;flex:none;accent-color:#d92b3a';
+    var st = el('span', 'display:flex;flex-direction:column;flex:1'); st.appendChild(el('b', 'font:600 14px var(--f,system-ui)', 'Falling snow')); st.appendChild(el('small', 'font:400 12px var(--f,system-ui);color:var(--ink3,#999)', 'Lights and hats stay on when this is off. Snow is also skipped if your device asks for reduced motion.'));
+    snowRow.appendChild(snowCb); snowRow.appendChild(st); box.appendChild(snowRow);
+    snowCb.addEventListener('change', function () { setConfig({ snow: snowCb.checked }); refresh(); });
+
+    var bar = el('div', 'display:flex;gap:8px;margin-top:16px');
+    function btn(t, primary, fn) {
+      var b = el('button', 'flex:1;min-height:46px;border-radius:12px;border:1px solid var(--sep,#555);font:700 14px var(--f,system-ui);cursor:pointer;' + (primary ? 'background:#d92b3a;color:#fff;border-color:transparent' : 'background:transparent;color:inherit'), t);
+      b.type = 'button'; b.addEventListener('click', fn); return b;
+    }
+    var reset = btn('Reset dates', false, function () { setConfig({ s: DEF.s, e: DEF.e }); refresh(); });
+    var done = btn('Done', true, close);
+    bar.appendChild(reset); bar.appendChild(done); box.appendChild(bar);
+    box.appendChild(el('div', 'font:400 11.5px/1.4 var(--f,system-ui);color:var(--ink3,#999);margin-top:10px;text-align:center', 'Saved on this device and applied to every app straight away.'));
+
+    function refresh() {
+      var c = config(), a = active(), cd = countdown();
+      radios[c.mode].checked = true; snowCb.checked = c.snow;
+      var dis = c.mode !== 'auto';
+      [ps, pe].forEach(function (p) { p.sels.forEach(function (s) { s.disabled = dis; }); p.row.style.opacity = dis ? '.45' : '1'; });
+      status.textContent = (a ? 'On now. ' + cd.icon + ' ' + cd.text + '.' : 'Off now.' + (c.mode === 'auto' ? ' Switches on ' + fmtMD(c.s) + '.' : ''));
+    }
+    ps.load(); pe.load(); refresh();
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    function close() {
+      document.removeEventListener('keydown', onKey, true); wrap.remove();
+      try { if (prevFocus && prevFocus.focus) prevFocus.focus(); } catch (e) {}
+    }
+    document.addEventListener('keydown', onKey, true);
+    x.addEventListener('click', close);
+    wrap.addEventListener('mousedown', function (e) { if (e.target === wrap) close(); });
+    wrap.appendChild(box); document.body.appendChild(wrap);
+    try { radios[config().mode].focus(); } catch (e) {}
+  }
+
+  /* ── listeners ── */
+  try {
+    window.addEventListener('storage', function (e) { if (!e || e.key === null || e.key === KEY) sync(); });
+    window.addEventListener('message', function (e) {
+      if (!e || e.origin !== location.origin || !e.data) return;
+      if (e.data.type === 'PAL_XMAS') sync();
+      else if (e.data.type === 'PAL_THEME') { setTimeout(redetect, 60); setTimeout(redetect, 400); }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      sync(); redetect();
+      if (S.on && S.cv && !S.running) snowGo();
+    });
+    window.addEventListener('load', function () { setTimeout(redetect, 120); });   // stylesheets and fonts have settled
+    window.addEventListener('resize', function () { if (S.cv) { sizeCanvas(); var n = S.parts.length; if (n < 20) seed(); } });
+  } catch (e) {}
+
+  window.PalXmas = {
+    VERSION: VERSION, start: start, active: function () { return active(); }, config: config, setConfig: setConfig,
+    resetDates: function () { return setConfig({ s: DEF.s, e: DEF.e }); },
+    countdown: countdown, daysToXmas: daysToXmas, summary: summary, openSettings: openSettings, isDark: isDark,
+    onChange: function (fn) { if (typeof fn !== 'function') return function () {}; listeners.push(fn); return function () { listeners = listeners.filter(function (f) { return f !== fn; }); }; },
+    _inSeason: function (d, c) { return inSeason(d, c || config()); }, _apps: APPS
+  };
+  start(null);   // classes and overlay follow the setting on every page that loads the library; the app id arrives later through PalShared.app.register
 })();
