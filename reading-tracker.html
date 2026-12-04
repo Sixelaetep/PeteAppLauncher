@@ -14,7 +14,7 @@
 // Apply any explicit global theme preference before first paint. v2.4
 (function(){try{if(localStorage.getItem('pal_theme')==='light')document.documentElement.setAttribute('data-theme','light');}catch(e){}})();
 </script>
-<title>Reading Tracker v3.122</title>
+<title>Reading Tracker v3.123</title>
 <style>
   :root {
     --bg:       #0E0D12;
@@ -524,7 +524,9 @@
   .bk-msg { font-size:11px; color:var(--muted); margin-top:4px; min-height:14px; }
   .bk-results { display:flex; flex-direction:column; gap:4px; margin-top:4px; }
   .bk-res { display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:6px 8px; min-height:56px; background:var(--card); border:1px solid var(--border); border-radius:10px; color:var(--text); cursor:pointer; font:inherit; }
-   .bk-res:focus-visible { border-color:var(--accent); }@media (hover:hover){.bk-res:hover{ border-color:var(--accent); }}
+   .bk-dup { color:var(--warning); font-weight:600; }
+  .bk-dup.hard { color:var(--danger); }
+  .bk-res:focus-visible { border-color:var(--accent); }@media (hover:hover){.bk-res:hover{ border-color:var(--accent); }}
   .bk-tx { display:flex; flex-direction:column; min-width:0; } .bk-tx b { font-size:13px; } .bk-tx small { font-size:11px; color:var(--muted); }
   .bk-metaline { font-size:10.5px; color:var(--muted); margin-top:1px; }
   .wi-title  { font-weight:600; font-size:13px; color:var(--text); margin-bottom:2px; }
@@ -1398,7 +1400,7 @@ body.xmas .bk-plank, body.xmas .sp-plank { background: repeating-linear-gradient
 <!-- ── Sticky top bar ── -->
 <div class="rt-topbar">
   <div class="rt-topbar-row">
-    <div class="rt-logo">Reading Tracker <span>v3.122</span></div>
+    <div class="rt-logo">Reading Tracker <span>v3.123</span></div>
     <div class="rt-topbar-right">
       <button class="sync-chip state-local" id="rtSyncBadge" onclick="openRtDataModal()" title="Sync status / Backup &amp; data"><span class="sync-chip-dot" id="rtSyncDot"></span><span id="rtSyncText">Local</span></button>
     </div>
@@ -2277,11 +2279,12 @@ body.xmas .bk-plank, body.xmas .sp-plank { background: repeating-linear-gradient
      getDateRange, getPeriodLabel) gave the PREVIOUS day for the whole of British Summer Time, because toISOString() converts to UTC. They now
      use localISODate() (PalShared.localISO from pal-shared.js 1.0.0, with an identical inline fallback). The pal-shared.js tag is moved from
      ?v=3.89 to ?v=3.100 so this file loads the 1.0.0 copy. -->
-<script src="pal-shared.js?v=3.122"></script>
+<script src="pal-shared.js?v=3.123"></script>
 <script>
 /* v3.113 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='3.122';
+var PAL_APP_VERSION='3.123';
 /* v3.116 (hover guard, R48): hover highlights apply only on devices with a pointer, so a tap on a phone no longer leaves a card highlighted. No other change. */
+/* v3.123 (MR-086): no duplicates. One library check (rtLibraryCheck) is used by every way a book is added (Add to Book List, Add Book in a tracker, CSV import, adding from an author's page or Upcoming): the same book is refused, a similar one asks first. Find details marks results that are already in your library. */
 /* v3.120 (MR-085): Xmas mode. A 🎄 Xmas switch (Bookcase bar and Home shelf) swaps the plants and trinkets on the bookcase for festive ones and strings twinkling lights along the Home shelf and every bookcase shelf. Saved on this device (rt_xmas); presentation only, so no data, storage-key, sync, backup or launcher-contract change. */
 /* v3.119 (AUTH-3): book filters on the Authors screens: English only, no special editions, no re-releases, has a cover, minimum editions; saved on this device; applied to an author's books and to the new-book check. */
 /* v3.118 (AUTH-2): the Following / Not following / From your Bookshelf lists on the Authors tab collapse; unfollowed authors and authors of books you hold show the books you have read or have on your Bookshelf; an author's books get covers (with fallbacks), Not interested, and a Synopsis (Open Library, else Google Books); the Books page stat tiles and the Authors card use the full width on desktop. Details in PeteAppsChangeLog.md. */
@@ -4073,6 +4076,66 @@ function rtTitleKey(t, loose) {
   if (loose) { var c = s.indexOf(":"); if (c >= 6) s = s.slice(0, c); }
   s = s.replace(/\b(bk|book)\s*\d+\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim().replace(/^(the|a|an) /, "");
   return s;
+}
+// v3.123 (MR-086): one duplicate check for every way a book gets added. It looks at the whole library: every Book List item
+// (to read, reading and read) and every book inside an old tracker. A book and an audiobook of the same title are not duplicates.
+//   hard     = the same book: same ISBN, or the same title with the same author. It is refused.
+//   possible = it may be the same: same title with no author on one side, or the same title before the colon (a series volume,
+//              a subtitle). The person is asked, and can add it anyway.
+function rtAuthorToks(a) {
+  var stop = " de la le van von der den du da jr sr mr mrs dr and the ";   // name particles and titles do not identify an author
+  return String(a || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z]+/).filter(function (x) { return x.length >= 2 && stop.indexOf(" " + x + " ") < 0; });
+}
+function rtAuthorRel(a, b) {   // 'none' = one side has no author, 'same' = they share a name, 'diff' = different authors
+  var x = rtAuthorToks(a), y = rtAuthorToks(b);
+  if (!x.length || !y.length) {   // nothing usable as a name: only an identical string (for example initials) counts as the same author
+    var na = String(a || "").toLowerCase().replace(/[^a-z0-9]+/g, ""), nb = String(b || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    return na && na === nb ? "same" : "none";
+  }
+  return x.some(function (t) { return y.indexOf(t) >= 0; }) ? "same" : "diff";
+}
+function rtLibraryEntries() {
+  var out = [], ids = {};
+  (appState.wishlist || []).forEach(function (w) {
+    if (!w || w._deleted || !w.title) return;
+    ids[w.id] = 1;
+    var where = w.completedDate ? "Read" : (((w.readingEntries || []).length || w.active === true) ? "Reading" : "To read");
+    out.push({ id: w.id, title: w.title, author: w.author || "", isbn: bkIsbn(w.isbn) || "", audio: (w.type || "book") === "audiobook", where: "Book List, " + where });
+  });
+  (appState.trackers || []).forEach(function (t) {
+    var audio = isAudible(t);
+    (t.books || []).forEach(function (b) {
+      if (!b || !b.title || ids[b.id]) return;   // a migrated book still has a copy here with the same id
+      out.push({ id: b.id, title: b.title, author: b.author || "", isbn: "", audio: audio, where: 'tracker "' + (t.trackerName || "untitled") + '"' });
+    });
+  });
+  return out;
+}
+function rtLibraryCheck(title, author, isbn, audio, excludeId) {   // → { hard: entry | null, possible: [entry] }
+  var res = { hard: null, possible: [] }, sk = rtTitleKey(title, false), lk = rtTitleKey(title, true), ib = "";
+  try { ib = bkIsbn(isbn) || ""; } catch (e) {}
+  if (!sk && !ib) return res;
+  rtLibraryEntries().forEach(function (e) {
+    if (res.hard || e.id === excludeId || e.audio !== !!audio) return;
+    if (ib && e.isbn && ib === e.isbn) { res.hard = e; return; }
+    if (!sk) return;
+    var rel = rtAuthorRel(author, e.author);
+    if (rtTitleKey(e.title, false) === sk) { if (rel === "same") res.hard = e; else if (rel === "none") res.possible.push(e); }
+    else if (lk.length > 3 && rtTitleKey(e.title, true) === lk && rel !== "diff") res.possible.push(e);
+  });
+  if (res.hard) res.possible = [];
+  return res;
+}
+function rtDupName(e) { return "“" + e.title + "”" + (e.author ? " by " + e.author : "") + " (" + e.where + ")"; }
+// Asks before adding. Resolves true to go ahead. Stays synchronous when there is nothing to ask, so a double tap cannot add twice.
+async function rtDupGate(title, author, isbn, audio) {
+  var r = rtLibraryCheck(title, author, isbn, audio);
+  if (r.hard) { await rtNotice("Already in your library", rtDupName(r.hard) + " is already there, so it was not added again."); return false; }
+  if (r.possible.length) {
+    var more = r.possible.length > 1 ? " and " + (r.possible.length - 1) + " more" : "";
+    return await rtConfirm("Possible duplicate", "Your library has a similar book: " + rtDupName(r.possible[0]) + more + ". Add this one as well?", { okLabel: "Add anyway" });
+  }
+  return true;
 }
 function rtHasWl(title, audible) {
   var k = rtTitleKey(title, false);
@@ -5870,7 +5933,7 @@ function cancelAddBook() {
   const ng = document.getElementById("newGenre"); if (ng) ng.value = "";
 }
 
-function addBook() {
+async function addBook() {
   const title  = document.getElementById("newTitle").value.trim();
   const author = document.getElementById("newAuthor").value.trim();
   const genre  = document.getElementById("newGenre")?.value || "";
@@ -5878,6 +5941,8 @@ function addBook() {
   const _abCt  = appState.trackers.find(t => t.id === appState.activeTrackerId);
   const _abUnitP = unit(_abCt, true);
   if (!title || !pages || pages <= 0) { showToast(`Title and ${_abUnitP} count are required`); return; }
+  { const _dc = rtLibraryCheck(title, author, "", isAudible(_abCt));   // v3.123 (MR-086)
+    if (_dc.hard || _dc.possible.length) { if (!(await rtDupGate(title, author, "", isAudible(_abCt)))) return; } }
   const nb = { id: uid('t'), title, author, genre, pages };
   state.books.push(nb);
   cancelAddBook();
@@ -6539,15 +6604,15 @@ function confirmCSVImport() {
 
   const sel    = document.getElementById("importBooksTarget");
   const target = sel ? sel.value : "wishlist";
-  let added = 0, skipped = 0, typeMismatched = 0;
+  let added = 0, skipped = 0, typeMismatched = 0, similar = 0;
   let destination = "";
 
   if (target === "wishlist") {
     destination = "Book List";
     _csvParsed.forEach(r => {
-      if (appState.wishlist.some(w => w.title.toLowerCase() === r.title.toLowerCase())) {
-        skipped++; return;
-      }
+      const _dc = rtLibraryCheck(r.title, r.author, r.isbn || "", (r.type || "book") === "audiobook");   // v3.123 (MR-086): checks the whole library, and rows already added from this file
+      if (_dc.hard) { skipped++; return; }
+      if (_dc.possible.length) similar++;
       appState.wishlist.push({ id: uid('t'), title: r.title, author: r.author, genre: r.genre, pages: r.pages || 0, type: r.type || "book", dateAdded: todayISO(), readingEntries: [] });
       added++;
     });
@@ -6560,10 +6625,10 @@ function confirmCSVImport() {
     if (!t) { showCSVResult(false, "Tracker not found."); return; }
     destination = t.trackerName;
     _csvParsed.forEach(r => {
-      if (t.books.some(b => b.title.toLowerCase() === r.title.toLowerCase())) {
-        skipped++; return;
-      }
       if ((r.type === "audiobook") !== isAudible(t)) { typeMismatched++; skipped++; return; }
+      const _dc = rtLibraryCheck(r.title, r.author, r.isbn || "", isAudible(t));   // v3.123 (MR-086)
+      if (_dc.hard) { skipped++; return; }
+      if (_dc.possible.length) similar++;
       t.books.push({ id: uid('t'), title: r.title, author: r.author, pages: r.pages || 0 });
       added++;
     });
@@ -6576,7 +6641,8 @@ function confirmCSVImport() {
   if (added > 0)           lines.push(`✓ ${added} book${added!==1?"s":""} added to <strong>${destination}</strong>`);
   if (skipped > 0)         lines.push(`${typeMismatched > 0 ? typeMismatched + " skipped — wrong type (book vs audiobook)" : ""}`);
   const dupSkipped = skipped - typeMismatched;
-  if (dupSkipped > 0)      lines.push(`${dupSkipped} skipped — already in destination`);
+  if (dupSkipped > 0)      lines.push(`${dupSkipped} skipped — already in your library`);
+  if (similar > 0)         lines.push(`${similar} added that look similar to a book you already have (see Tidy up on the Book List)`);
   if (added === 0)         lines.push("Nothing was added.");
 
   showCSVResult(added > 0, lines.filter(Boolean).join("<br>"));
@@ -8530,6 +8596,12 @@ async function bkFind(kind, wid) {
   let isbn = null;
   if (rawIsbn) { isbn = bkIsbn(rawIsbn); if (!isbn) { msg.textContent = "That ISBN does not look right (check the digits), or clear it to search by title."; return; } }
   else if (!title && !author) { msg.textContent = "Enter an ISBN, a title or an author, then press Find details."; return; }
+  // v3.123 (MR-086): check the library first. For a new book, one that is already there is not looked up.
+  const _fAudio = kind === "add" ? _wlType === "audiobook" : ((appState.wishlist.find(x => x.id === wid) || {}).type === "audiobook");
+  if (kind === "add") {
+    const _pc = rtLibraryCheck(title, author, isbn || "", _fAudio);
+    if (_pc.hard) { msg.textContent = "Already in your library: " + rtDupName(_pc.hard) + ". It can't be added again."; return; }
+  }
   msg.textContent = "Looking up…";
   const r = await bkLookup(isbn, title, author);
   if (!r.results.length) { msg.textContent = (r.note || "") + "No match found. You can still type the details yourself."; return; }
@@ -8542,12 +8614,19 @@ async function bkFind(kind, wid) {
     else b.appendChild(bkMake("span", "bk-cover bk-nocover", "📖"));
     const tx = bkMake("span", "bk-tx"); tx.appendChild(bkMake("b", null, x.title || "(untitled)"));
     tx.appendChild(bkMake("small", null, [x.author, x.publishYear, x.publisher, x.pages ? x.pages + " pages" : ""].filter(Boolean).join(" · ")));
+    { const dm = rtLibraryCheck(x.title, x.author, x.isbn, _fAudio, kind === "edit" ? wid : null);   // v3.123 (MR-086)
+      if (dm.hard) tx.appendChild(bkMake("small", "bk-dup hard", "Already in your library: " + dm.hard.where));
+      else if (dm.possible.length) tx.appendChild(bkMake("small", "bk-dup", "Possible duplicate: " + rtDupName(dm.possible[0]))); }
     b.appendChild(tx); b.addEventListener("click", () => bkPick(kind, wid, i)); box.appendChild(b);
   });
 }
 function bkPick(kind, wid, i) {
   const I = bkIds(kind, wid), x = (_bkResults[I.key] || [])[i], $ = id => document.getElementById(id);
   if (!x) return;
+  if (kind === "add") {   // v3.123 (MR-086): a book that is already in the library is not filled in
+    const dm = rtLibraryCheck(x.title, x.author, x.isbn, _wlType === "audiobook");
+    if (dm.hard) { $(I.msg).textContent = "Already in your library: " + rtDupName(dm.hard) + ". It can't be added again."; return; }
+  }
   if (x.title)  $(I.title).value = x.title;
   if (x.author) $(I.author).value = x.author;
   if (x.pages)  $(I.pages).value = x.pages;
@@ -8727,12 +8806,16 @@ async function bkBulkApply() {
   }
 }
 
-function addToWishlistFromView() {
+async function addToWishlistFromView() {
   const title  = document.getElementById("wlAddTitle")?.value.trim();
   const author = document.getElementById("wlAddAuthor")?.value.trim() || "";
   const genre  = document.getElementById("wlAddGenre")?.value || "";
   const pages  = parseInt(document.getElementById("wlAddPages")?.value || "0") || 0;
   if (!title) { showToast("Title required"); return; }
+  // v3.123 (MR-086): the same book is refused, a similar one asks first
+  { const _dI = bkIsbn(document.getElementById("wlAddIsbn")?.value) || (_bkMeta.add && _bkMeta.add.isbn) || "";
+    const _dc = rtLibraryCheck(title, author, _dI, _wlType === "audiobook");
+    if (_dc.hard || _dc.possible.length) { if (!(await rtDupGate(title, author, _dI, _wlType === "audiobook"))) return; } }
   // v3.50 (MR-035): not a hard requirement — you may genuinely want to
   // jot a title down before knowing its length — but flagged, since a
   // book with no count here won't get a target until one's added (the
@@ -10530,6 +10613,8 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
 
   // ── Bookshelf ──
   function addToShelf(src) {   // src: { title, author, pages, genre, isbn, coverId, coverUrl, publisher, publishYear }
+    var _dup = rtLibraryCheck(src.title, src.author, src.isbn, false).hard;   // v3.123 (MR-086): never a second copy (a stale button, or the book arrived from another device)
+    if (_dup) { say('Already in your library: ' + rtDupName(_dup)); return null; }
     var n = (appState.wishlist || []).filter(function (w) { return (w.type || 'book') === 'book'; }).length;
     var w = { id: uid('t'), title: src.title, author: src.author || '', genre: src.genre || '', pages: src.pages || 0, type: 'book', tags: [], ownership: 'wanted', updatedAt: new Date().toISOString(), dateAdded: today(), readingEntries: [], manualOrder: n };
     try { bkApply(w, { isbn: src.isbn || '', coverId: src.coverId || '', coverUrl: src.coverUrl || '', publisher: src.publisher || '', publishYear: src.publishYear || '', metaSource: src.coverId ? 'ol' : (src.coverUrl ? 'gb' : '') }); } catch (e) {}
