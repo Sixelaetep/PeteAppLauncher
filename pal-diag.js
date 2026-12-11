@@ -3,6 +3,7 @@
  * storage-headroom probe that writes a scratch key and ALWAYS removes it again,
  * and (1.5.0, R32) the 'Old data' sheet, which can delete four known orphaned key
  * families only after a backup file has been downloaded and a second tap confirms.
+ * 1.11.0 (CONTRACT-07): a 'Recent errors' section reads the shared error log (PalLog in pal-shared.js 1.13.0): newest first, app, kind, message, how many times, when. Marks the log as seen once shown, which clears the launcher's Needs attention item.
  * 1.10.1 (CONTRACT-06): the Server jobs section no longer calls player_stats STALE for a last success over 48 hours old. That job only refreshes when a new Premier League result is waiting, so a quiet week is normal; it is still flagged when it FAILED.
  * 1.10.0 (CONTRACT-04): contract lines lead with the share of the limit ('83% of the limit', text size given as characters, not 'KB' of storage: the library counts two bytes a character, so '20 KB' of text is 83% of 48 KB). The 7-day STALE rule now respects each app: Horizon only refreshes when opened, so it is flagged after 60 days; the retired Vault contract is reported as RETIRED (not read by the launcher) instead of STALE.
  * 1.9.0 (R47, SUITE-22): a 'Refresh coverage' section (how each app's launcher figures are kept fresh, and when each out-of-sight warm-up last ran) and a 'Server jobs' section (the Liverpool database refresh, read through the public lfc_status function: last success and last attempt per category, failed or stale flagged; no key is sent or reported).
@@ -18,7 +19,7 @@
   'use strict';
   if (window.PalDiag) return;
 
-  var VERSION = '1.10.1';
+  var VERSION = '1.11.0';
   var CONTRACT_SLOW = { horizon: 60 };       // 1.10.0: contract only (refreshed when the app is opened): days before it is called stale
   var CONTRACT_RETIRED = { vault: 1 };       // 1.10.0: apps the launcher no longer reads
   var PROBE_KEY = '__pal_diag_probe';
@@ -304,8 +305,25 @@
     sec('Versions', safe(function () { return versionLines(fv, function (id) { return window.PalContract && window.PalContract.read ? window.PalContract.read(id) : null; }, ctx.launcherVersion, VER_APPS); }, ['Versions: could not be worked out']));   // 1.8.0
 
     sec('Refresh coverage', safe(function () { return refreshLines(ctx.refresh); }, ['Refresh coverage: could not be worked out']));   // 1.9.0
+    sec('Recent errors', safe(errorLines, ['Recent errors: could not be read']));   // 1.11.0
 
     return { R: R, standalone: standalone };
+  }
+
+  /* -- 1.11.0 (CONTRACT-07): the shared error log (PalLog, pal-shared.js 1.13.0). Read-only apart from marking the log as seen. -- */
+  function errorLines() {
+    var P = window.PalLog;
+    if (!P || !P.list) return ['not available: this page loaded a pal-shared.js older than 1.13.0'];
+    var l = P.list(), fresh = P.newCount();
+    if (!l.length) { try { P.markSeen(); } catch (e) {} return ['none in the last 14 days']; }
+    var out = [l.length + ' entr' + (l.length === 1 ? 'y' : 'ies') + ' (kept for 14 days, newest first); ' + fresh + ' new since the last Device check'];
+    l.slice(0, 20).forEach(function (i) {
+      var d = new Date(i.t), ago = Math.max(0, Math.round((Date.now() - i.t) / 60000));
+      out.push((ago < 120 ? ago + ' min' : ago < 2880 ? Math.round(ago / 60) + ' h' : Math.round(ago / 1440) + ' d') + ' ago | ' + i.app + ' | ' + i.k + ' | ' + i.m + (i.s ? ' | ' + i.s : '') + (i.n > 1 ? ' | x' + i.n : ''));
+    });
+    if (l.length > 20) out.push('… and ' + (l.length - 20) + ' older');
+    try { P.markSeen(); } catch (e) {}
+    return out;
   }
 
   /* -- 1.9.0 (SUITE-22): how each app's launcher figures are kept fresh. ctx.refresh is built by the launcher:
