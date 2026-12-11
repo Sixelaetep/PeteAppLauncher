@@ -3,6 +3,7 @@
  * storage-headroom probe that writes a scratch key and ALWAYS removes it again,
  * and (1.5.0, R32) the 'Old data' sheet, which can delete four known orphaned key
  * families only after a backup file has been downloaded and a second tap confirms.
+ * 1.10.1 (CONTRACT-06): the Server jobs section no longer calls player_stats STALE for a last success over 48 hours old. That job only refreshes when a new Premier League result is waiting, so a quiet week is normal; it is still flagged when it FAILED.
  * 1.10.0 (CONTRACT-04): contract lines lead with the share of the limit ('83% of the limit', text size given as characters, not 'KB' of storage: the library counts two bytes a character, so '20 KB' of text is 83% of 48 KB). The 7-day STALE rule now respects each app: Horizon only refreshes when opened, so it is flagged after 60 days; the retired Vault contract is reported as RETIRED (not read by the launcher) instead of STALE.
  * 1.9.0 (R47, SUITE-22): a 'Refresh coverage' section (how each app's launcher figures are kept fresh, and when each out-of-sight warm-up last ran) and a 'Server jobs' section (the Liverpool database refresh, read through the public lfc_status function: last success and last attempt per category, failed or stale flagged; no key is sent or reported).
  * 1.8.0 (R41, SUITE-20): a 'Versions' section. For every app it compares the version the app registers (PalShared.app, library 1.10.0+), the version in its page title and the version in its contract, and flags a MISMATCH or a missing version; apps that are not open are checked from their contracts, so nothing has to be opened. Parts (Music inside Gigs & Trips) are listed under their app.
@@ -17,7 +18,7 @@
   'use strict';
   if (window.PalDiag) return;
 
-  var VERSION = '1.10.0';
+  var VERSION = '1.10.1';
   var CONTRACT_SLOW = { horizon: 60 };       // 1.10.0: contract only (refreshed when the app is opened): days before it is called stale
   var CONTRACT_RETIRED = { vault: 1 };       // 1.10.0: apps the launcher no longer reads
   var PROBE_KEY = '__pal_diag_probe';
@@ -348,7 +349,7 @@
       n++;
       var ok = o.last_success_at ? Date.parse(o.last_success_at) : 0, at = o.last_attempt_at ? Date.parse(o.last_attempt_at) : 0;
       var ago = function (t) { return t ? Math.max(0, Math.round((Date.now() - t) / 3600000)) + ' h ago' : 'never'; };
-      var failed = o.status === 'failed', old = ok && Date.now() - ok > 48 * 3600000;
+      var failed = o.status === 'failed', old = ok && Date.now() - ok > 48 * 3600000 && k !== 'player_stats';   // 1.10.1: player_stats only runs when a new Premier League result is waiting, so its last success is naturally days old between matches (the Fantasy app's own Data status makes the same exception); only a failure counts
       if (failed) bad++; else if (old) stale++;
       L.push((failed ? 'FAILED  ' : old ? 'STALE  ' : o.status === 'never' ? 'NOTE  ' : 'OK  ') + k + ': ' + (o.status || '?') + ', last success ' + ago(ok) + ', last attempt ' + ago(at) + (failed && o.error ? ' | ' + String(o.error).slice(0, 120) : ''));
     });
