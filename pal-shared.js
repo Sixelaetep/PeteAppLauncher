@@ -26,7 +26,7 @@ window.PAL_CONFIG = {
   // Edge Function. Edit this one value here, once — you do NOT
   // need to re-enter it every time a new fantasy-football-tracker.html
   // is delivered.
-  FF_PROXY_KEY: 'K9v#R2m!X7p@L4q$T8wZ',
+  FF_PROXY_KEY: 'zarsor-0tUsma-vamboj',
 
   // ── Film & TV Tracker — TMDB credentials ─────────────────────
   // TMDB_READ_TOKEN (v4 auth, Bearer token) is what film-tv-tracker.html
@@ -259,7 +259,7 @@ window.PalSync = (function () {
         'Range':      all.length + '-' + (all.length + PAGE - 1),
         'Prefer':     'count=exact'
       });
-      if (!res.ok) { const err = new Error(res.status + ' ' + (await res.text())); err.status = res.status; throw err; }
+      if (!res.ok) { try { if (window.PalLog && res.status !== 401) window.PalLog.record('sync', 'pull ' + tableName + ': HTTP ' + res.status, ''); } catch (x) {} const err = new Error(res.status + ' ' + (await res.text())); err.status = res.status; throw err; }
       const page = await res.json();
       all = all.concat(page);
       // Content-Range: "0-999/2345" (or "*/0" for an empty table).
@@ -365,6 +365,7 @@ window.PalSync = (function () {
         }
       } catch (err) {
         if (err && err.status === 401) _queueForRetry(tableName, prefix, id, data, shared);
+        try { if (window.PalLog && !(err && err.status === 401)) window.PalLog.record('sync', 'push ' + tableName + ': ' + (err && err.status ? 'HTTP ' + err.status : String(err && err.message || err).slice(0, 60)), ''); } catch (x) {}   // 1.13.0: failure noted for the Device check; never changes what the app sees
         throw err;
       }
     }
@@ -858,6 +859,7 @@ window.PalContract = (function () {
       if (cur && cur.userId === userId) m = cur;
       else m = { v: 1, appId: appId, userId: userId, built: new Date(0).toISOString() };
       m.stale = { reason: 'too-large', at: new Date().toISOString(), kb: kb };
+      try { if (window.PalLog) window.PalLog.record('contract', appId + ' summary over the size limit (' + kb + ' KB), older copy kept', ''); } catch (x) {}   // 1.13.0
       var j = JSON.stringify(m);
       if (window.PalSync && window.PalSync.cacheSet) window.PalSync.cacheSet(PREFIX + appId, j); else localStorage.setItem(PREFIX + appId, j);
     } catch (e) {}
@@ -1451,6 +1453,7 @@ window.PalBridge = (function () {
  *             1.0.0 localISO. 1.1.0 safeSet, writeFailure, fmtDate, fmtDateTime, parseDate. 1.2.0 ukDateInputs. 1.3.0 ukDateInputs gains a calendar button. 1.3.1 calendar button fixes. 1.4.0 (this release) calendar button reworked: a transparent native date input over the icon.
  *             1.5.0 (Suite Phase 2 Batch A) PalContract 1.2: optional app / schema / caps fields and an automatic lib field, a debounced cloud copy in the pal_contracts table, PalContract.pullCloud() for the launcher; new PalBridge 1.0 (listen). Nothing existing changes; no app uses PalBridge yet.
  *             1.6.0 (Suite Phase 3, R33) PalContract 1.3: optional trim ladder (opts.trim), a `stale` marker when a contract cannot be stored, and the cloud copy made from the trimmed contract. Additive; an app that passes nothing behaves as before except that a refused publish now marks the kept contract stale.
+ *             1.13.0 (CONTRACT-07) new section 7, PalLog: a small error log (last 50 entries, 14 days, one key) fed by window error / unhandled rejection handlers and by three library failure points (sync push, sync pull, contract too large). Additive; no existing function changed. The Device check and the launcher read it.
  *             1.11.0 (Suite B3, R43, SUITE-05) PalUI.prompt and PalUI.choose (additive; confirm, notice, toast and the restore dialogs unchanged): a text box and a set of named buttons in the same self-styled dialog, so apps can drop the browser's own prompt() and typed-word choices. PalUI.VERSION 2.
  *             1.10.0 (Suite B2a, R41, SUITE-18 / SUITE-19) new PalShared.app (register / addPart / get / label): an app states its version once. PalContract.publish fills `app` from it when the app passes none; the PalBridge ping reply gains `appVersion`; PalUI.dataSheet gains an About block (app, parts, library). Additive; no existing function changed, and an app that does not register behaves as before (the About block then shows only the library).
  *             1.9.0 (Suite Phase 3, R39) new PalUI.dataSheet (one Sync & Backup sheet for the apps) and PalUI.pill.dock (sync pill top right on desktop). Additive; no existing function changed.
@@ -1707,8 +1710,8 @@ window.PalShared = (function () {
   function appGet() { return _appInfo ? { id: _appInfo.id, name: _appInfo.name, version: _appInfo.version, parts: _appInfo.parts.map(function (x) { return { id: x.id, name: x.name, version: x.version }; }) } : null; }
   function appLabel() { return _appInfo ? _appInfo.name + ' v' + _appInfo.version : ''; }
 
-  api.VERSION = '1.12.0';
-  api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.0' };
+  api.VERSION = '1.13.0';
+  api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
   api.fmtDate = fmtDate; api.fmtDateTime = fmtDateTime; api.parseDate = parseDate; api.ukDateInputs = ukDateInputs;
@@ -2184,4 +2187,71 @@ window.PalShared = (function () {
     _inSeason: function (d, c) { return inSeason(d, c || config()); }, _apps: APPS
   };
   start(null);   // classes and overlay follow the setting on every page that loads the library; the app id arrives later through PalShared.app.register
+})();
+
+// SECTION 7 of 7 — PalLog 1.0.0 (CONTRACT-07): a small error log. Diagnostic only: it never changes what an app does.
+/**
+ * PalLog 1.0.0 — records uncaught errors and unhandled promise rejections (every page that loads this library) and a few failures the library
+ * itself sees (sync push / pull errors, a contract over its size limit). Stored on this device only, in one key (pal_errlog_v1): at most 50 entries,
+ * nothing older than 14 days, the same message from the same app folded into one entry with a count. Message text is clipped to 160 characters; no
+ * record contents are stored. Resource-load errors, "ResizeObserver loop" and a bare "Script error." are ignored. Every call is wrapped so the log can
+ * never throw into the page; if storage refuses a write the entry is dropped.
+ *   record(kind, message, source)   kind: 'error' | 'promise' | 'sync' | 'contract' | any short word. Returns true when the entry was kept.
+ *   list()      newest first: [{ t (ms), app, k (kind), m (message), s (source), n (times seen) }]
+ *   newCount()  entries seen again since the log was last marked seen, as a number of occurrences
+ *   newest()    the newest entry or null
+ *   markSeen()  the Device check calls this after it has shown the log
+ *   clear()     empties the log
+ */
+(function () {
+  'use strict';
+  if (window.PalLog) return;
+  var KEY = 'pal_errlog_v1', SEEN = 'pal_errlog_seen', MAX = 50, MAXAGE = 14 * 86400000, VERSION = '1.0.0';
+  function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '\u2026' : s; }
+  function appId() {
+    try { var a = window.PalShared && window.PalShared.app && window.PalShared.app.get(); if (a && a.id) return a.id; } catch (e) {}
+    try { return (location.pathname.split('/').pop() || 'index').replace(/\.html?$/i, '') || 'index'; } catch (e) {}
+    return '?';
+  }
+  function read() {
+    try { var o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o && o.v === 1 && Array.isArray(o.items)) return o; } catch (e) {}
+    return { v: 1, items: [] };
+  }
+  function write(o) {
+    try { localStorage.setItem(KEY, JSON.stringify(o)); return true; } catch (e) {}
+    try { o.items = o.items.slice(-10); localStorage.setItem(KEY, JSON.stringify(o)); return true; } catch (e) {}
+    return false;
+  }
+  function record(kind, msg, src) {
+    try {
+      var m = clip(msg, 160);
+      if (!m || /ResizeObserver loop/i.test(m) || /^Script error\.?$/i.test(m)) return false;
+      if (navigator.onLine === false && /failed to fetch|load failed|network ?error/i.test(m)) return false;   // being offline is not an error worth logging
+      var now = Date.now(), app = appId(), k = clip(kind || 'error', 12), o = read(), cut = now - MAXAGE, hit = null;
+      o.items = o.items.filter(function (i) { return i && i.t > cut; });
+      for (var j = o.items.length - 1; j >= 0 && j >= o.items.length - 15; j--) { var i = o.items[j]; if (i.app === app && i.k === k && i.m === m) { hit = i; break; } }
+      if (hit) { hit.n = (hit.n || 1) + 1; hit.t = now; o.items.sort(function (a, b) { return a.t - b.t; }); }
+      else { o.items.push({ t: now, app: app, k: k, m: m, s: clip(src, 80), n: 1 }); if (o.items.length > MAX) o.items = o.items.slice(-MAX); }
+      return write(o);
+    } catch (e) { return false; }
+  }
+  function list() { try { return read().items.slice().sort(function (a, b) { return b.t - a.t; }); } catch (e) { return []; } }
+  function seenAt() { try { return Number(localStorage.getItem(SEEN)) || 0; } catch (e) { return 0; } }
+  function newCount() { try { var s = seenAt(), n = 0; read().items.forEach(function (i) { if (i.t > s) n += (i.n || 1); }); return n; } catch (e) { return 0; } }
+  function newest() { var l = list(); return l.length ? l[0] : null; }
+  function markSeen() { try { localStorage.setItem(SEEN, String(Date.now())); } catch (e) {} }
+  function clear() { try { localStorage.removeItem(KEY); localStorage.removeItem(SEEN); } catch (e) {} }
+  try {
+    window.addEventListener('error', function (e) {
+      try {
+        if (!e || (e.target && e.target !== window)) return;   // a failed image or script load, not a script error
+        var f = String(e.filename || '').split('/').pop().split('?')[0];
+        record('error', e.message || (e.error && e.error.message), f ? f + ':' + (e.lineno || 0) : '');
+      } catch (x) {}
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      try { var r = e && e.reason; record('promise', r && r.message ? r.message : r, ''); } catch (x) {}
+    });
+  } catch (e) {}
+  window.PalLog = { VERSION: VERSION, record: record, list: list, newCount: newCount, newest: newest, markSeen: markSeen, clear: clear };
 })();
