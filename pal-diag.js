@@ -3,6 +3,7 @@
  * storage-headroom probe that writes a scratch key and ALWAYS removes it again,
  * and (1.5.0, R32) the 'Old data' sheet, which can delete four known orphaned key
  * families only after a backup file has been downloaded and a second tap confirms.
+ * 1.10.0 (CONTRACT-04): contract lines lead with the share of the limit ('83% of the limit', text size given as characters, not 'KB' of storage: the library counts two bytes a character, so '20 KB' of text is 83% of 48 KB). The 7-day STALE rule now respects each app: Horizon only refreshes when opened, so it is flagged after 60 days; the retired Vault contract is reported as RETIRED (not read by the launcher) instead of STALE.
  * 1.9.0 (R47, SUITE-22): a 'Refresh coverage' section (how each app's launcher figures are kept fresh, and when each out-of-sight warm-up last ran) and a 'Server jobs' section (the Liverpool database refresh, read through the public lfc_status function: last success and last attempt per category, failed or stale flagged; no key is sent or reported).
  * 1.8.0 (R41, SUITE-20): a 'Versions' section. For every app it compares the version the app registers (PalShared.app, library 1.10.0+), the version in its page title and the version in its contract, and flags a MISMATCH or a missing version; apps that are not open are checked from their contracts, so nothing has to be opened. Parts (Music inside Gigs & Trips) are listed under their app.
  * 1.7.1 (R35): Restore check follows the 1.8.0 preview rules (stamps from the data field only).
@@ -16,7 +17,9 @@
   'use strict';
   if (window.PalDiag) return;
 
-  var VERSION = '1.9.0';
+  var VERSION = '1.10.0';
+  var CONTRACT_SLOW = { horizon: 60 };       // 1.10.0: contract only (refreshed when the app is opened): days before it is called stale
+  var CONTRACT_RETIRED = { vault: 1 };       // 1.10.0: apps the launcher no longer reads
   var PROBE_KEY = '__pal_diag_probe';
   var PROBE_CAP = 2500000;     // characters; never write more than this
   var COARSE = 250000, FINE = 10000;
@@ -108,19 +111,21 @@
       var k = ls.key(i); if (k.indexOf('pal_x_') !== 0) continue;
       var raw = ls.getItem(k) || '', o = safe(function () { return JSON.parse(raw); }, null);
       var isFeed = k.indexOf('pal_x_f_') === 0, cid = isFeed ? '' : k.slice(6);
-      var meta = '', issues = [];
+      var meta = '', issues = [], retired = false;
       if (o && !isFeed) {   // 1.2.0: check the contract against its own rules (additive v1.2 fields are optional)
         if (o.v !== 1) issues.push('v is not 1');
         if (o.appId !== cid) issues.push('appId does not match the key');
         if (!o.userId) issues.push('no userId');
         var bt = Date.parse(o.built);
-        if (isNaN(bt)) issues.push('no valid built time'); else if (Date.now() - bt > 7 * 864e5) issues.push('STALE (over 7 days)');
+        var maxDays = CONTRACT_SLOW[cid] || 7;
+        if (CONTRACT_RETIRED[cid]) retired = true;   // noted in the line, not counted as an issue
+        else if (isNaN(bt)) issues.push('no valid built time'); else if (Date.now() - bt > maxDays * 864e5) issues.push('STALE (over ' + maxDays + ' days)' + (CONTRACT_SLOW[cid] ? ': this app only refreshes when opened' : ''));
         var pct = Math.round(raw.length * 2 / 1024 / 48 * 100);   // 1.4.0: share of the 48 KB limit the library puts on a stored contract
         if (pct > 100) issues.push('over 48 KB');
         else if (pct >= 80) issues.push('NEAR THE 48 KB LIMIT (' + pct + '%): above it the library keeps the older copy and marks it stale');
         if (o.stale && o.stale.reason === 'too-large') issues.push('COULD NOT UPDATE: the latest summary was ' + (o.stale.kb || '?') + ' KB, over the 48 KB limit, so this is older data (since ' + String(o.stale.at || '').slice(0, 16).replace('T', ' ') + ')');   // 1.6.0
         meta = [o.app ? 'app ' + o.app : '', o.schema ? 'schema ' + o.schema : '', o.lib ? 'lib ' + o.lib : '',
-                o.caps ? 'caps ' + Object.keys(o.caps).length : '', o.trim ? 'trimmed ' + o.trim + ' step' + (o.trim > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
+                o.caps ? 'caps ' + Object.keys(o.caps).length : '', retired ? 'RETIRED: the launcher no longer reads this contract (safe to ignore)' : '', o.trim ? 'trimmed ' + o.trim + ' step' + (o.trim > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
       }
       out.push({
         key: k, bytes: raw.length, pct: (!isFeed && o) ? Math.round(raw.length * 2 / 1024 / 48 * 100) : null, feed: isFeed, meta: meta, issues: issues,
@@ -261,7 +266,7 @@
 
     var ct = safe(contracts, []);
     sec('Contracts (pal_x_*)', ct.length ? ct.map(function (c) {
-      return c.key + ': ' + kb(c.bytes) + (c.pct != null ? ' (' + c.pct + '% of the 48 KB limit)' : '') + ', v' + c.v + ', user ' + c.uid + ', age ' + c.age +
+      return c.key + ': ' + (c.pct != null ? c.pct + '% of the limit (' + kb(c.bytes) + ' of text; the limit is about 24 KB of text)' : kb(c.bytes)) + ', v' + c.v + ', user ' + c.uid + ', age ' + c.age +
         (c.meta ? ' | ' + c.meta : (c.feed ? '' : ' | no app/schema/lib yet')) + (c.issues && c.issues.length ? ' | ISSUE: ' + c.issues.join('; ') : '');
     }) : ['none stored']);
 
