@@ -3,6 +3,7 @@
  * storage-headroom probe that writes a scratch key and ALWAYS removes it again,
  * and (1.5.0, R32) the 'Old data' sheet, which can delete four known orphaned key
  * families only after a backup file has been downloaded and a second tap confirms.
+ * 1.12.0 (CONTRACT-08): the Cloud contracts line names each rejected cloud row (id and reason) and counts retired rows skipped; a retired Music contract is no longer flagged STALE.
  * 1.11.0 (CONTRACT-07): a 'Recent errors' section reads the shared error log (PalLog in pal-shared.js 1.13.0): newest first, app, kind, message, how many times, when. Marks the log as seen once shown, which clears the launcher's Needs attention item.
  * 1.10.1 (CONTRACT-06): the Server jobs section no longer calls player_stats STALE for a last success over 48 hours old. That job only refreshes when a new Premier League result is waiting, so a quiet week is normal; it is still flagged when it FAILED.
  * 1.10.0 (CONTRACT-04): contract lines lead with the share of the limit ('83% of the limit', text size given as characters, not 'KB' of storage: the library counts two bytes a character, so '20 KB' of text is 83% of 48 KB). The 7-day STALE rule now respects each app: Horizon only refreshes when opened, so it is flagged after 60 days; the retired Vault contract is reported as RETIRED (not read by the launcher) instead of STALE.
@@ -19,9 +20,9 @@
   'use strict';
   if (window.PalDiag) return;
 
-  var VERSION = '1.11.0';
+  var VERSION = '1.12.0';
   var CONTRACT_SLOW = { horizon: 60 };       // 1.10.0: contract only (refreshed when the app is opened): days before it is called stale
-  var CONTRACT_RETIRED = { vault: 1 };       // 1.10.0: apps the launcher no longer reads
+  var CONTRACT_RETIRED = { vault: 1, music: 1 };       // 1.10.0: apps the launcher no longer reads
   var PROBE_KEY = '__pal_diag_probe';
   var PROBE_CAP = 2500000;     // characters; never write more than this
   var COARSE = 250000, FINE = 10000;
@@ -279,7 +280,7 @@
     if (!cl) cloudLines.push('this pal-shared.js has no cloud contracts (older than 1.5.0)');
     else {
       var pl = cl.pull, ph = cl.push, localN = ct.filter(function (c) { return !c.feed; }).length;
-      cloudLines.push('pull: ' + (pl.at ? (pl.ok ? 'ok' : 'FAILED (' + (pl.error || '?') + ')') + ' at ' + tm(pl.at) + ', cloud rows ' + pl.rows + ', applied ' + (pl.applied.length ? pl.applied.join(',') : 'none') + ', kept local ' + pl.kept + ', rejected ' + pl.rejected : 'not run yet in this window'));
+      cloudLines.push('pull: ' + (pl.at ? (pl.ok ? 'ok' : 'FAILED (' + (pl.error || '?') + ')') + ' at ' + tm(pl.at) + ', cloud rows ' + pl.rows + ', applied ' + (pl.applied.length ? pl.applied.join(',') : 'none') + ', kept local ' + pl.kept + ', rejected ' + pl.rejected + (pl.retired ? ', retired (skipped) ' + pl.retired : '') + (pl.rejectedList && pl.rejectedList.length ? ' [' + pl.rejectedList.map(function (x) { return x.id + ': ' + x.why; }).join('; ') + ']' : '') : 'not run yet in this window'));
       cloudLines.push('push (from this window): sent ' + ph.pushed + ', skipped unchanged ' + ph.skipped + ', last ' + tm(ph.lastPushAt) + (ph.disabled ? ', DISABLED: ' + ph.disabled : '') + (ph.lastError ? ', last error: ' + ph.lastError : ''));
       if (pl.ok) cloudLines.push('local contracts ' + localN + ' vs cloud rows ' + pl.rows + (pl.rows < localN ? '   << some apps have not reached the cloud yet (they publish on their next save)' : ''));
       if (pl.error === 'table missing') cloudLines.push('the pal_contracts table does not exist yet: run the Batch A SQL in Supabase');

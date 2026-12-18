@@ -818,26 +818,34 @@ window.PalContract = (function () {
   } catch (e) {}
   // Launcher side: copy newer cloud contracts into the local pal_x_<app> keys. Never overwrites a newer local one; ignores anything that is
   // not v:1, not for this app id, not owned by the signed-in user, not in opts.apps (when given) or too large. Resolves with a status object.
-  var cloudPull = { at: 0, ok: null, rows: 0, applied: [], kept: 0, rejected: 0, error: '' };
+  var cloudPull = { at: 0, ok: null, rows: 0, applied: [], kept: 0, rejected: 0, retired: 0, rejectedList: [], error: '' };   // 1.14.0: retired + rejectedList
   function pullCloud(opts) {
     opts = opts || {};
-    var res = { at: Date.now(), ok: false, rows: 0, applied: [], kept: 0, rejected: 0, error: '' };
+    var res = { at: Date.now(), ok: false, rows: 0, applied: [], kept: 0, rejected: 0, retired: 0, rejectedList: [], error: '' };
+    function rej(id, why) { res.rejected++; if (res.rejectedList.length < 10) res.rejectedList.push({ id: String(id).slice(0, 24), why: why }); }   // 1.14.0: say which row and why
     function done() { cloudPull = res; return res; }
     if (!(window.PalSync && window.PalSync.hasSession && window.PalSync.hasSession())) { res.error = 'no session'; return Promise.resolve(done()); }
     var uid = window.PalSync.getUserId();
-    var allow = Array.isArray(opts.apps) ? opts.apps : null;
+    var allow = Array.isArray(opts.apps) ? opts.apps : null, retired = Array.isArray(opts.retired) ? opts.retired : null;   // 1.14.0: opts.retired
     return Promise.resolve(window.PalSync.fetchTableRows(CLOUD_TABLE)).then(function (rows) {
       res.rows = rows.length;
+      if (retired) retired.forEach(function (rid) { if (/^[A-Za-z0-9_-]{1,24}$/.test(rid)) { try { localStorage.removeItem(PREFIX + rid); } catch (e) {} } });   // 1.14.0: leftover local copies of retired apps go whether or not a cloud row exists
       rows.forEach(function (r) {
         var id = r && r.record_key, c = r && r.data;
-        if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(id) || !c || typeof c !== 'object' || c.v !== 1 || c.appId !== id || c.userId !== uid || (allow && allow.indexOf(id) < 0)) { res.rejected++; return; }
-        var cb = Date.parse(c.built); if (isNaN(cb)) { res.rejected++; return; }
+        if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(id)) { rej(id, 'bad row key'); return; }
+        if (retired && retired.indexOf(id) >= 0) { res.retired++; return; }   // 1.14.0: a retired app's row is skipped quietly and its local copy removed
+        if (!c || typeof c !== 'object') { rej(id, 'no data'); return; }
+        if (c.v !== 1) { rej(id, 'v is not 1'); return; }
+        if (c.appId !== id) { rej(id, 'appId does not match the row key'); return; }
+        if (c.userId !== uid) { rej(id, 'belongs to another user'); return; }
+        if (allow && allow.indexOf(id) < 0) { rej(id, 'not an app the launcher reads'); return; }
+        var cb = Date.parse(c.built); if (isNaN(cb)) { rej(id, 'no valid built time'); return; }
         var loc = read(id), lb = loc && loc.userId === uid ? Date.parse(loc.built) : 0;
         if (lb && lb >= cb) { res.kept++; return; }
         var json = JSON.stringify(c);
-        if (json.length * 2 / 1024 > MAX_KB) { res.rejected++; return; }
+        if (json.length * 2 / 1024 > MAX_KB) { rej(id, 'over the size limit'); return; }
         var w; try { w = window.PalSync.cacheSet ? window.PalSync.cacheSet(PREFIX + id, json) : (localStorage.setItem(PREFIX + id, json), { stored: true }); } catch (e) { w = null; }
-        if (w && w.stored) res.applied.push(id); else res.rejected++;
+        if (w && w.stored) res.applied.push(id); else rej(id, 'could not be stored');
       });
       res.ok = true; return done();
     }).catch(function (e) {
@@ -1453,6 +1461,7 @@ window.PalBridge = (function () {
  *             1.0.0 localISO. 1.1.0 safeSet, writeFailure, fmtDate, fmtDateTime, parseDate. 1.2.0 ukDateInputs. 1.3.0 ukDateInputs gains a calendar button. 1.3.1 calendar button fixes. 1.4.0 (this release) calendar button reworked: a transparent native date input over the icon.
  *             1.5.0 (Suite Phase 2 Batch A) PalContract 1.2: optional app / schema / caps fields and an automatic lib field, a debounced cloud copy in the pal_contracts table, PalContract.pullCloud() for the launcher; new PalBridge 1.0 (listen). Nothing existing changes; no app uses PalBridge yet.
  *             1.6.0 (Suite Phase 3, R33) PalContract 1.3: optional trim ladder (opts.trim), a `stale` marker when a contract cannot be stored, and the cloud copy made from the trimmed contract. Additive; an app that passes nothing behaves as before except that a refused publish now marks the kept contract stale.
+ *             1.14.0 (CONTRACT-08) PalContract.pullCloud: new opts.retired (ids skipped quietly, local pal_x_<id> removed, counted as `retired`, not `rejected`) and a rejectedList (id + reason, up to 10) in the status. Additive.
  *             1.13.0 (CONTRACT-07) new section 7, PalLog: a small error log (last 50 entries, 14 days, one key) fed by window error / unhandled rejection handlers and by three library failure points (sync push, sync pull, contract too large). Additive; no existing function changed. The Device check and the launcher read it.
  *             1.11.0 (Suite B3, R43, SUITE-05) PalUI.prompt and PalUI.choose (additive; confirm, notice, toast and the restore dialogs unchanged): a text box and a set of named buttons in the same self-styled dialog, so apps can drop the browser's own prompt() and typed-word choices. PalUI.VERSION 2.
  *             1.10.0 (Suite B2a, R41, SUITE-18 / SUITE-19) new PalShared.app (register / addPart / get / label): an app states its version once. PalContract.publish fills `app` from it when the app passes none; the PalBridge ping reply gains `appVersion`; PalUI.dataSheet gains an About block (app, parts, library). Additive; no existing function changed, and an app that does not register behaves as before (the About block then shows only the library).
@@ -1710,7 +1719,7 @@ window.PalShared = (function () {
   function appGet() { return _appInfo ? { id: _appInfo.id, name: _appInfo.name, version: _appInfo.version, parts: _appInfo.parts.map(function (x) { return { id: x.id, name: x.name, version: x.version }; }) } : null; }
   function appLabel() { return _appInfo ? _appInfo.name + ' v' + _appInfo.version : ''; }
 
-  api.VERSION = '1.13.0';
+  api.VERSION = '1.14.0';
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
