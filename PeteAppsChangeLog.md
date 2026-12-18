@@ -1844,6 +1844,13 @@ On-demand Device check, loaded by the launcher only when Pete opens it (P menu r
 
 `index.html`. From v10.89, full entries live in `index.md`; the inline HTML comment keeps a short pointer only.
 
+### Fix (18 Dec 2026) — HAB-001 follow-up — Habits Insights would not load (no version change)
+
+- **Report (Pete):** Insights › on the Home Habits panel did nothing but show "Insights could not load".
+- **Cause:** the Insights file had been committed as `pal-habits.js.txt`, so `pal-habits.js` (which the launcher requests) did not exist on the site.
+- **Change:** file renamed to `pal-habits.js` (content unchanged, still `pal-habits.js` 1.0.0). `index.html` not touched, launcher stays v12.64.
+- **Tested (Stage 1):** the file passes a Node syntax check. **Not tested:** the live site, opening Insights in a real browser.
+
 ### v12.64 — LOOK-PAPER — Fantasy card title — 18 Dec 2026
 
 - **Change (`index.html`):** the Fantasy Football card name uses the typewriter face like the other cards. CSS only.
