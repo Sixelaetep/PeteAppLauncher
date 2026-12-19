@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.12</title>
+<title>Larder v1.13</title>
 <!--
+  Larder v1.13 (LAR-015, 19 Dec 2026): "Match stock" on missing ingredients (recipe short-of and log Not in stock): links a recipe name to a stock item kept under another name (settings.aliases, norm(name) -> item name), used by matchStock everywhere.
   Larder v1.12 (LAR-013, 19 Dec 2026): shops (list items per shop, usual shop on stock, filter chips); launcher card gets today's meals and the shopping list.
   Larder v1.11 (LAR-012, 19 Dec 2026): one shared food & drink tracker; logging defaults to both of you (2 portions), Just me as the option.
   Larder v1.10 (LAR-011, 19 Dec 2026): pack size on stock (3 tins, 400 g each) used when recipes ask in grams; Name box searches stock first.
@@ -176,7 +177,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.12';
+var PAL_APP_VERSION = '1.13';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -522,10 +523,13 @@ function sumByName(name, unit) {   // the same thing can sit in several places (
   return tot;
 }
 /* stock that matches an ingredient name, best match first (exact, then one name containing the other), never box stock unless asked */
+function matchedTo(name) { var a = (settings().aliases || {}); return a[norm(name)] || ''; }
 function matchStock(name, opts) {
   var n = norm(name); if (!n) return [];
   var withBoxes = opts && opts.boxes;
   var list = all('item').filter(function (i) { return (withBoxes || !isBox(i.loc)) && i.kind !== 'leftover' && num(i.qty) > 0; });
+  var al = matchedTo(name);   // v1.13: "Match stock" — a recipe's name for something kept under another name
+  if (al) { var am = list.filter(function (i) { return norm(i.name) === norm(al); }); if (am.length) return am.sort(byUseBy); }
   var exact = list.filter(function (i) { return norm(i.name) === n; });
   if (exact.length) return exact.sort(byUseBy);
   var words = n.split(' ').filter(function (w) { return w.length > 2; });
@@ -1075,6 +1079,20 @@ function renderSheet() {
     h += '<datalist id="units"><option value="g"><option value="kg"><option value="ml"><option value="L"><option value="tin"><option value="pack"><option value="each"></datalist>';
     h += '<div class="grid2"><div><label class="f" for="sAisle">Aisle</label><select id="sAisle">' + AISLES.map(function (a) { return opt(a, a, x.aisle || guessAisle(x.name || '')); }).join('') + '</select></div><div><label class="f" for="sShop">Shop</label><select id="sShop">' + opt('', 'Any shop', x.shop || (x.id ? '' : (ui.shopF && ui.shopF !== '*' ? ui.shopF : ''))) + shopList().map(function (sh) { return opt(sh, sh, x.shop || (x.id ? '' : ui.shopF)); }).join('') + '</select></div></div>';
     h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="saveShop">Save</button>' + (x.id && get(x.id) ? '<button class="btn danger" data-act="delShop">Remove</button>' : '') + '</div>';
+  } else if (s.type === 'match') {
+    var cur = matchedTo(s.name), q = norm(s.q || '');
+    h = sheetHead('Match ' + esc(s.name), 'Pick what you keep it as');
+    if (cur) h += '<div class="row"><span>Matched to <b>' + esc(cur) + '</b></span><button class="btn alt sm" data-act="matchClear">Unmatch</button></div>';
+    h += '<input type="text" id="mtQ" placeholder="Search stock" value="' + esc(s.q || '') + '" style="width:100%;margin:6px 0 8px">';
+    var seenN = {}, shown = 0, kit = all('item').filter(function (i) { return i.kind !== 'leftover' && !isBox(i.loc); }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    kit.forEach(function (i) {
+      var k = norm(i.name); if (seenN[k]) return; if (q && k.indexOf(q) < 0 && norm(i.brand).indexOf(q) < 0) return; seenN[k] = 1; shown++;
+      var same = kit.filter(function (j) { return norm(j.name) === k; });
+      h += '<button type="button" class="row" style="width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--rule);cursor:pointer;font:inherit;color:inherit" data-act="matchPick" data-id="' + esc(i.id) + '"><span><b>' + esc(i.name) + '</b> <span class="mut small">' + same.map(function (j) { return esc((j.brand ? j.brand + ' ' : '') + fmtItemQty(j)); }).join(' · ') + '</span></span><span class="small">Use this</span></button>';
+    });
+    if (!shown) h += '<p class="mut">Nothing in stock matches. Try another word.</p>';
+    h += '<button class="btn alt" style="width:100%;margin-top:12px" data-act="matchBack">Back</button>';
+    h += '<p class="mut small">From now on, "' + esc(s.name) + '" in any recipe or log uses this stock item.</p>';
   } else if (s.type === 'shops') {
     h = sheetHead('Shops', 'Where you buy things');
     h += '<p class="mut small" style="margin-top:0">List items can be set to a shop, or left as "any shop". Stock items can have a usual shop, so they go to that shop\'s list.</p>';
@@ -1160,10 +1178,10 @@ function missingSheet(s) {
   lines.forEach(function (l, k) {
     var listed = onList(l.name);
     h += '<div class="row"><span><b>' + esc(l.name) + '</b> <span class="mut small">' + (l.short ? 'short by ' : 'need ') + esc(fmtQty(l.qty, l.unit)) + '</span>' + (listed ? '<div class="small t-green">Already on the shopping list</div>' : '') + '</span><span class="btns">' +
-      (listed ? '' : '<button class="btn alt sm" data-act="missShop" data-k="' + k + '">Add to list</button>') + '<button class="btn alt sm" data-act="missHave" data-k="' + k + '">I have it</button></span></div>';
+      (listed ? '' : '<button class="btn alt sm" data-act="missShop" data-k="' + k + '">Add to list</button>') + '<button class="btn alt sm" data-act="missMatch" data-k="' + k + '">Match stock</button><button class="btn alt sm" data-act="missHave" data-k="' + k + '">I have it</button></span></div>';
   });
   h += '<div class="btns" style="margin-top:12px"><button class="btn grow" data-act="missAllShop">Add all to list</button><button class="btn alt" data-act="missingDone">Done</button></div>';
-  h += '<p class="mut small">"I have it" opens the stock form filled in, so you can set the amount and brand.</p>';
+  h += '<p class="mut small">"Match stock" links it to something you already keep under another name. "I have it" opens the stock form filled in, so you can set the amount and brand.</p>';
   return h;
 }
 /* log food or drink: pick a recipe (drinks are small recipes: tea = teabag + milk), a leftover, a stock item, or type it */
@@ -1179,7 +1197,7 @@ function logSheet(s) {
     if (uses.length) h += '<p class="mut small">Takes from stock: ' + esc(uses.join(', ')) + '</p>';
     if (miss.length) {
       h += '<div class="box" style="margin:8px 0"><p class="small t-amber" style="margin:0 0 4px"><b>Not in stock:</b> is something missing from the stock list, or is this not from our stock?</p>';
-      miss.forEach(function (m, k) { h += '<div class="row"><span>' + esc(m) + '</span><button class="btn alt sm" data-act="logAddStock" data-k="' + k + '">Add to stock</button></div>'; });
+      miss.forEach(function (m, k) { h += '<div class="row"><span>' + esc(m) + '</span><span class="btns"><button class="btn alt sm" data-act="logMatch" data-k="' + k + '">Match stock</button><button class="btn alt sm" data-act="logAddStock" data-k="' + k + '">Add to stock</button></span></div>'; });
       h += '</div>';
     }
     if (p.free) h += '<p class="mut small">No recipe for this yet. Claude will ask you what goes in it, so next time it can take things out of stock.</p>';
@@ -1483,6 +1501,12 @@ ACT.logPerson = function (e, v) { ui.logWho = v; render(); };
 ACT.missShop = function (e, v, el) { var s = ui.sheet, l = missingLines(get(s.recipeId), s.make).filter(function (l) { return !(s.done || {})[l.name]; })[+el.getAttribute('data-k')]; if (!l) return; put({ id: uidK('shop'), name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, why: (get(s.recipeId) || {}).name + ' · ' + fmtD(s.date, true), ticked: false }); (s.done = s.done || {})[l.name] = 1; renderSheet(); render({ keepSheet: true }); toast(l.name + ' added to the list'); };
 ACT.missAllShop = function () { var s = ui.sheet, r = get(s.recipeId); missingLines(r, s.make).forEach(function (l) { if ((s.done || {})[l.name] || onList(l.name)) return; put({ id: uidK('shop'), name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, why: r.name + ' · ' + fmtD(s.date, true), ticked: false }); }); toast('Added to the shopping list'); backToDay(s.date); };
 ACT.missHave = function (e, v, el) { var s = ui.sheet, l = missingLines(get(s.recipeId), s.make).filter(function (l) { return !(s.done || {})[l.name]; })[+el.getAttribute('data-k')]; if (!l) return; var back = { type: 'missing', date: s.date, recipeId: s.recipeId, make: s.make, done: s.done || {} }; back.done[l.name] = 1; openSheet({ type: 'item', rec: { name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, loc: firstLoc(/Meat|Dairy|Fruit/.test(l.aisle) ? 'fridge' : /Frozen/.test(l.aisle) ? 'freezer' : 'cupboard'), kind: 'food' }, back: back }); };
+ACT.missMatch = function (e, v, el) { var s = ui.sheet, l = missingLines(get(s.recipeId), s.make).filter(function (l) { return !(s.done || {})[l.name]; })[+el.getAttribute('data-k')]; if (!l) return; openSheet({ type: 'match', name: l.name, back: { type: 'missing', date: s.date, recipeId: s.recipeId, make: s.make, done: s.done || {} } }); };
+ACT.logMatch = function (e, v, el) { var s = ui.sheet, name = logMissing(s.pick)[+el.getAttribute('data-k')]; if (!name) return; openSheet({ type: 'match', name: name, back: clone(s) }); };
+function setMatch(name, target) { var st = clone(get('settings') || { id: 'settings' }); st.aliases = st.aliases || {}; if (target) st.aliases[norm(name)] = target; else delete st.aliases[norm(name)]; put(st); }
+ACT.matchPick = function (e, v, el) { var i = get(el.getAttribute('data-id')), s = ui.sheet; if (!i) return; setMatch(s.name, i.name); toast('"' + s.name + '" now uses ' + i.name); openSheet(s.back); render({ keepSheet: true }); };
+ACT.matchClear = function () { setMatch(ui.sheet.name, ''); toast('Unmatched'); renderSheet(); render({ keepSheet: true }); };
+ACT.matchBack = function () { openSheet(ui.sheet.back); };
 ACT.missingDone = function () { backToDay(ui.sheet.date); };
 ACT.moveMeal = function (e, v, el) { openSheet({ type: 'move', date: el.getAttribute('data-date'), meal: el.getAttribute('data-meal'), i: +el.getAttribute('data-i') }); };
 ACT.mvQuick = function (e, v) { var d = document.getElementById('mvDate'); d.value = fmtFull(addDays(ui.sheet.date, +v)); var hn = document.getElementById('mvDateHint'); if (hn) hn.textContent = ''; };
@@ -1707,6 +1731,7 @@ document.addEventListener('input', function (e) {
   var id = e.target.id;
   if (id === 'stockQ') { ui.stockQ = e.target.value; var pos = e.target.selectionStart; render(); var n = document.getElementById('stockQ'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) {} } }
   if (id === 'recipeQ') { ui.recipeQ = e.target.value; var p2 = e.target.selectionStart; render(); var n2 = document.getElementById('recipeQ'); if (n2) { n2.focus(); try { n2.setSelectionRange(p2, p2); } catch (x) {} } }
+  if (id === 'mtQ') { ui.sheet.q = e.target.value; var p6 = e.target.selectionStart; renderSheet(); var n6 = document.getElementById('mtQ'); if (n6) { n6.focus(); try { n6.setSelectionRange(p6, p6); } catch (x) {} } }
   if (id === 'lrQ') { ui.sheet.q = e.target.value; var p5 = e.target.selectionStart; renderSheet(); var n5 = document.getElementById('lrQ'); if (n5) { n5.focus(); try { n5.setSelectionRange(p5, p5); } catch (x) {} } }
   if (id === 'fName' && ui.sheet && ui.sheet.type === 'item' && !(ui.sheet.rec && ui.sheet.rec.id && get(ui.sheet.rec.id))) nameSuggest(e.target.value);
   if (id === 'lgQ') { ui.sheet.q = e.target.value; var p4 = e.target.selectionStart; renderSheet(); var n4 = document.getElementById('lgQ'); if (n4) { n4.focus(); try { n4.setSelectionRange(p4, p4); } catch (x) {} } }
