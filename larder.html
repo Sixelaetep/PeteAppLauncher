@@ -897,6 +897,8 @@ function renderSheet() {
     var r = get(s.id); h = sheetHead('', '') + (r ? recipeDetail(r) : '');
   } else if (s.type === 'missing') {
     h = missingSheet(s);
+  } else if (s.type === 'bump') {
+    h = bumpSheet(s);
   } else if (s.type === 'move') {
     h = moveSheet(s);
   } else if (s.type === 'canCook') {
@@ -971,13 +973,38 @@ function missingSheet(s) {
   h += '<p class="mut small">"I have it" opens the stock form filled in, so you can set the amount and brand.</p>';
   return h;
 }
+/* push planned meals along: the uncooked meals in this slot move to the next day, and that day's move on in turn, until a day is free (two weeks at most) */
+function pushBack(date, meal, keepIdx) {
+  var d = date, carry = null, n = 0;
+  for (var k = 0; k < 15; k++) {
+    var p = clone(planFor(d)); p.meals[meal] = p.meals[meal] || [];
+    var stay = [], go = [];
+    p.meals[meal].forEach(function (x, i) { if (x.cooked || (k === 0 && keepIdx != null && i === keepIdx)) stay.push(x); else go.push(x); });
+    if (k === 0) { p.meals[meal] = stay; }
+    else { p.meals[meal] = (carry || []).concat(stay); }
+    put(p); n += carry ? carry.length : 0;
+    carry = k === 0 ? go : go;
+    if (!carry.length) break;
+    d = addDays(d, 1);
+  }
+  return n;
+}
+function bumpSheet(s) {
+  var p = planFor(s.date), others = (p.meals[s.meal] || []).filter(function (x, i) { return i !== s.keep && !x.cooked; });
+  var h = sheetHead(fmtD(s.date, true) + ' already has ' + others.map(function (x) { return esc(recipeName(x)); }).join(', '), 'Your ' + s.meal + ' plan');
+  h += '<p>What should happen to it?</p>';
+  h += '<button class="btn" style="width:100%;margin-bottom:8px" data-act="bumpPush">Push it and the following ' + s.meal + 's back a day</button>';
+  h += '<button class="btn alt" style="width:100%;margin-bottom:8px" data-act="bumpRemove">Take it off the plan</button>';
+  h += '<button class="btn alt" style="width:100%" data-act="bumpKeep">Keep both on ' + fmtD(s.date) + '</button>';
+  return h;
+}
 /* move a planned meal to another day or meal */
 function moveSheet(s) {
   var p = planFor(s.date), x = (p.meals[s.meal] || [])[s.i]; if (!x) return sheetHead('Nothing to move');
   var h = sheetHead('Move ' + esc(recipeName(x)), fmtD(s.date, true) + ' · ' + s.meal);
   h += '<div class="grid2"><div><label class="f" for="mvDate">To day</label><input type="date" id="mvDate" value="' + esc(s.date) + '"></div><div><label class="f" for="mvMeal">Meal</label><select id="mvMeal">' + MEALS.map(function (m) { return opt(m[0], m[1], s.meal); }).join('') + '</select></div></div>';
   h += '<div class="btns" style="margin:8px 0">' + [1, 2, 7].map(function (n) { return '<button class="btn alt sm" data-act="mvQuick" data-v="' + n + '">+' + n + ' day' + (n > 1 ? 's' : '') + '</button>'; }).join('') + '</div>';
-  h += '<label class="row" style="cursor:pointer"><span>Swap with what is planned there</span><input type="checkbox" id="mvSwap"></label>';
+  h += '<p class="lbl" style="margin-top:8px">If something is already planned there</p>' + [['push', 'Push it and the following meals back a day'], ['swap', 'Swap the two'], ['both', 'Keep both']].map(function (o, k) { return '<label class="row" style="cursor:pointer"><span>' + o[1] + '</span><input type="radio" name="mvMode" value="' + o[0] + '"' + (k ? '' : ' checked') + '></label>'; }).join('');
   h += '<button class="btn" style="width:100%;margin-top:10px" data-act="doMove">Move</button>';
   return h;
 }
@@ -1096,20 +1123,26 @@ ACT.missingDone = function () { backToDay(ui.sheet.date); };
 ACT.moveMeal = function (e, v, el) { openSheet({ type: 'move', date: el.getAttribute('data-date'), meal: el.getAttribute('data-meal'), i: +el.getAttribute('data-i') }); };
 ACT.mvQuick = function (e, v) { var d = document.getElementById('mvDate'); d.value = addDays(ui.sheet.date, +v); };
 ACT.doMove = function () {
-  var s = ui.sheet, to = val('mvDate'), tm = val('mvMeal'), swap = document.getElementById('mvSwap').checked; if (!to) return;
+  var s = ui.sheet, to = val('mvDate'), tm = val('mvMeal'), mode = (document.querySelector('input[name=mvMode]:checked') || {}).value || 'push', swap = mode === 'swap'; if (!to) return;
   if (to === s.date && tm === s.meal) { backToDay(s.date); return; }
   var src = clone(planFor(s.date)), x = (src.meals[s.meal] || [])[s.i]; if (!x) return;
   src.meals[s.meal].splice(s.i, 1);
   var dst = to === s.date ? src : clone(planFor(to)); dst.meals[tm] = dst.meals[tm] || [];
   if (swap && dst.meals[tm].length) { var y = dst.meals[tm].shift(); src.meals[s.meal].splice(s.i, 0, y); }
-  dst.meals[tm].unshift(x); put(src); if (dst !== src) put(dst);
-  toast('Moved to ' + fmtD(to, true) + ' ' + tm); backToDay(to);
+  if (mode === 'push' && dst.meals[tm].some(function (y) { return !y.cooked; })) { put(src); if (dst !== src) put(dst); pushBack(to, tm); src = clone(planFor(s.date)); dst = to === s.date ? src : clone(planFor(to)); dst.meals[tm] = dst.meals[tm] || []; }
+  dst.meals[tm].unshift(x); put(src); if (dst !== src || mode === 'push') put(dst);
+  toast('Moved to ' + fmtD(to, true) + ' ' + tm + (mode === 'push' ? '; later meals pushed back' : '')); backToDay(to);
 };
+ACT.bumpPush = function () { var s = ui.sheet; var n = pushBack(s.date, s.meal, s.keep); toast('Pushed back a day'); backToDay(s.date); };
+ACT.bumpRemove = function () { var s = ui.sheet, p = clone(planFor(s.date)); p.meals[s.meal] = p.meals[s.meal].filter(function (x, i) { return i === s.keep || x.cooked; }); put(p); toast('Removed from the plan'); backToDay(s.date); };
+ACT.bumpKeep = function () { backToDay(ui.sheet.date); };
 ACT.pickOut = function () {
   var s = ui.sheet, t = val('outText').trim(), kind = val('outKind'), left = num(val('outLeft')); if (!t) { toast('Say what it was, e.g. Chinese takeaway'); return; }
   var kc = num(val('outKcal')), pr = num(val('outProt')), e = { text: t, out: kind, kcal: kc, protein: pr };
   if (left > 0) { var it = { id: uidK('item'), name: t + ' (' + (kind === 'takeaway' ? 'takeaway' : 'eating out') + ')', qty: left, unit: 'portion', loc: firstLoc('fridge'), kind: 'leftover', useBy: addDays(s.date, 2), kcalPerUnit: kc, proteinPerUnit: pr, madeOn: s.date, note: 'Leftovers from ' + (kind === 'takeaway' ? 'a takeaway' : 'eating out') + '; use within 2 days' }; put(it); e.leftoversItem = it.id; }
-  addToPlan(s.date, s.meal, e); toast(left ? 'Added, with ' + left + ' portion' + (left > 1 ? 's' : '') + ' to the fridge' : 'Added'); backToDay(s.date);
+  var before = (planFor(s.date).meals[s.meal] || []).filter(function (y) { return !y.cooked; }).length;
+  addToPlan(s.date, s.meal, e); toast(left ? 'Added, with ' + left + ' portion' + (left > 1 ? 's' : '') + ' to the fridge' : 'Added');
+  if (before) { openSheet({ type: 'bump', date: s.date, meal: s.meal, keep: planFor(s.date).meals[s.meal].length - 1 }); render({ keepSheet: true }); } else backToDay(s.date);
 };
 ACT.canCook = function () { openSheet({ type: 'canCook' }); };
 ACT.canCookAll = function () { ui.sheet.all = !ui.sheet.all; renderSheet(); };

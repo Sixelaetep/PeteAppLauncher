@@ -1877,7 +1877,8 @@ On-demand Device check, loaded by the launcher only when Pete opens it (P menu r
 - Fix: a background sync no longer rebuilds an open form (it was wiping half-typed entries).
 - Adding a recipe to the plan that stock does not cover opens "short of": each gap can go on the shopping list or be added to stock ("I have it" opens the stock form filled in), or Add all to list.
 - Eating out / takeaway: meal type with a kcal and protein guess and leftover portions, which go into the fridge as leftovers (use within 2 days) and can be planned like any leftovers.
-- Move: each planned meal has Move (pick a day and meal, +1 / +2 / +7 days, optional swap with what is there).
+- Move: each planned meal has Move (pick a day and meal, +1 / +2 / +7 days). If something is planned there: push it and the following meals back a day (default), swap, or keep both.
+- Adding eating out / takeaway on a slot that already has a planned meal asks: push it and the following meals back a day, take it off, or keep both.
 
 ### Larder v1.04 — LAR-005 — Equal-height Stock cards — 19 Dec 2026
 
