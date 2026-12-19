@@ -6,3 +6,5 @@
 | 19 Dec 2026 | 002-server-updated-at-and-index.sql | Server-side updated_at trigger and (user_id, updated_at) index on every sync table | changed-rows pull (not built yet) | NOT RUN: waiting for Pete |
 
 Earlier history (before this file) is in `PeteAppsChangeLog.md` under the Supabase and PalSync entries.
+
+- 19 Dec 2026: schema exported by Pete and saved as `schema-snapshot.json` (no database change).

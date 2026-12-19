@@ -10001,4 +10001,4 @@ Significant changes that affected the application ecosystem as a whole. Each ite
 
 ## Supabase notes (19 Dec 2026, PERF-002 prep)
 - Added `supabase/` (README, CHANGELOG, migrations 000 export, 001 preview, 002 server updated_at trigger + index, 003 rollback). No app change, no version change. 002 is not run yet; the apps do not need it until the changed-rows pull is built. Tested: files only; the SQL has not been run (no Supabase access from here).
-
+- (19 Dec 2026) `supabase/schema-snapshot.json` added from Pete's export: 64 tables, 33 sync-shaped, all RLS on, 82 policies all `auth.uid()` scoped, no triggers, two existing updated_at indexes. README updated. No app change.
