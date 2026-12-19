@@ -9983,3 +9983,6 @@ Significant changes that affected the application ecosystem as a whole. Each ite
 - **Tidy:** `fortnight-tracker.html`, `film-tv-tracker.html` and `gat-music.js` moved to `archive/` (nothing loads them; Work Tools, Media App and Gigs & Trips replaced them). Git history keeps them; move back with `git mv` if needed.
 - **Tested (Stage 1):** script syntax; versions.json matches titles; check fails on a stale versions.json. Launcher check logic reviewed against the loaded-iframe case. **Not tested:** real browser, live GitHub Pages, the update bar appearing for a newer deployed app.
 
+## Release tooling (19 Dec 2026, smoke test)
+- Added `tools/smoke.js` and a `smoke` job in `.github/workflows/release-check.yml`: loads every page from versions.json in headless Chromium and fails on any script error or a `<title>` that does not match versions.json. Tested locally on all 12 pages (pass) and with a deliberate script error injected in Work Planner (fails). Not tested: the job on GitHub. Pages behind sign-in are only checked up to their login screen.
+
