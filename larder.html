@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.11</title>
+<title>Larder v1.12</title>
 <!--
+  Larder v1.12 (LAR-013, 19 Dec 2026): shops (list items per shop, usual shop on stock, filter chips); launcher card gets today's meals and the shopping list.
   Larder v1.11 (LAR-012, 19 Dec 2026): one shared food & drink tracker; logging defaults to both of you (2 portions), Just me as the option.
   Larder v1.10 (LAR-011, 19 Dec 2026): pack size on stock (3 tins, 400 g each) used when recipes ask in grams; Name box searches stock first.
   Larder v1.09 (LAR-010, 19 Dec 2026): logging something not in stock lists what is missing with Add to stock; "Not from our stock" replaces Bought out.
@@ -175,7 +176,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.11';
+var PAL_APP_VERSION = '1.12';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -334,6 +335,7 @@ function get(id) { var r = store.recs[id]; return r && !r._deleted ? r : null; }
 function settings() { var s = get('settings'); var o = clone(DEFAULT_SETTINGS); if (s) { for (var k in s) o[k] = s[k]; o.targets = Object.assign(clone(DEFAULT_SETTINGS.targets), s.targets || {}); } return o; }
 function put(rec, opts) {
   rec = clone(rec);
+  if (kindOf(rec.id) === 'shop' && rec.shop == null && rec.name) { var us = all('item').filter(function (i) { return i.shop && norm(i.name) === norm(rec.name); })[0]; rec.shop = us ? us.shop : ''; }
   rec.updated_at = nowISO();
   rec.by = me();
   store.recs[rec.id] = rec;
@@ -507,6 +509,7 @@ function markOpened(it, when, force) {
   it.useByOpened = true;
   return it;
 }
+function shopList() { return (settings().shops || []).filter(Boolean); }
 function useSoon() {
   var n = settings().useSoonDays || 2;
   return all('item').filter(function (i) { return !isBox(i.loc) && !softDated(i) && i.useBy && num(i.qty) > 0 && daysUntil(i.useBy) <= n; }).sort(function (a, b) { return a.useBy < b.useBy ? -1 : 1; });
@@ -875,10 +878,12 @@ function dayPane(date) {
 
 /* ── Shop ── */
 VIEWS.shop = function () {
-  var s = all('shop').sort(function (a, b) { return (a.aisle || 'zz') < (b.aisle || 'zz') ? -1 : (a.aisle || 'zz') > (b.aisle || 'zz') ? 1 : (a.name < b.name ? -1 : 1); });
+  var sf = ui.shopF || '*', shops = shopList(); if (sf !== '*' && shops.indexOf(sf) < 0) sf = '*';
+  var s = all('shop').filter(function (x) { return sf === '*' || !x.shop || x.shop === sf; }).sort(function (a, b) { return (a.aisle || 'zz') < (b.aisle || 'zz') ? -1 : (a.aisle || 'zz') > (b.aisle || 'zz') ? 1 : (a.name < b.name ? -1 : 1); });
   var tk = s.filter(function (x) { return x.ticked; }).length, open = s.length - tk;
   var right = '<div class="btns"><button class="btn alt" data-act="addShop">+ Item</button><button class="btn" data-act="buyTicked"' + (tk ? '' : ' disabled') + '>Add ' + tk + ' ticked to stock</button></div>';
-  var m = head('Shopping', open + ' to buy · ' + tk + ' ticked · grouped by aisle', right);
+  var m = head('Shopping', open + ' to buy' + (sf !== '*' ? ' at ' + esc(sf) + ' (incl. any shop)' : '') + ' · ' + tk + ' ticked · grouped by aisle', right);
+  m += '<div class="btns" style="margin:0 0 10px;gap:6px">' + (shops.length ? ['*'].concat(shops).map(function (sh) { var n = all('shop').filter(function (x) { return !x.ticked && (sh === '*' || x.shop === sh); }).length; return '<button class="chip ' + (sf === sh ? 't-acc' : 't-mut') + '" data-act="shopFilter" data-v="' + esc(sh) + '">' + (sh === '*' ? 'All' : esc(sh)) + ' ' + n + '</button>'; }).join('') : '') + '<button class="link" data-act="shopsOpen">' + (shops.length ? 'Edit shops' : 'Set up shops') + '</button></div>';
   if (!s.length) m += '<p class="empty">The list is empty. Build it from this week\'s plan, or ask Claude.</p><button class="btn" data-act="buildShop">Build from this week\'s plan</button>';
   var groups = {}; s.forEach(function (x) { (groups[x.aisle || 'Other'] = groups[x.aisle || 'Other'] || []).push(x); });
   var keys = AISLES.filter(function (a) { return groups[a]; }).concat(Object.keys(groups).filter(function (a) { return AISLES.indexOf(a) < 0; }));
@@ -891,7 +896,7 @@ VIEWS.shop = function () {
     col.forEach(function (a) {
       m += '<section class="sec"><p class="lbl">' + esc(a) + '</p>';
       groups[a].forEach(function (x) {
-        m += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (x.ticked ? ' on' : '') + '" role="checkbox" aria-checked="' + (x.ticked ? 'true' : 'false') + '" aria-label="' + esc(x.name) + '" data-act="tickShop" data-id="' + x.id + '">' + (x.ticked ? TICK_SVG : '') + '</button><span class="click ' + (x.ticked ? 'strike' : '') + '" data-act="editShop" data-id="' + x.id + '" style="cursor:pointer">' + esc(x.name) + (x.forBox ? ' <span class="tag t-blue">' + LOC_NAME[x.forBox] + '</span>' : '') + (!x.ticked && !x.forBox && haveText(x.name, x.unit) ? ' <span class="tag t-amber" title="Already in the kitchen">Have ' + esc(haveText(x.name, x.unit)) + '</span>' : '') + '</span></span><b class="' + (x.ticked ? 'strike' : '') + '" style="white-space:nowrap">' + esc(fmtQty(x.qty, x.unit)) + '</b></div>';
+        m += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (x.ticked ? ' on' : '') + '" role="checkbox" aria-checked="' + (x.ticked ? 'true' : 'false') + '" aria-label="' + esc(x.name) + '" data-act="tickShop" data-id="' + x.id + '">' + (x.ticked ? TICK_SVG : '') + '</button><span class="click ' + (x.ticked ? 'strike' : '') + '" data-act="editShop" data-id="' + x.id + '" style="cursor:pointer">' + esc(x.name) + (x.shop && sf === '*' ? ' <span class="tag t-mut">' + esc(x.shop) + '</span>' : '') + (x.forBox ? ' <span class="tag t-blue">' + LOC_NAME[x.forBox] + '</span>' : '') + (!x.ticked && !x.forBox && haveText(x.name, x.unit) ? ' <span class="tag t-amber" title="Already in the kitchen">Have ' + esc(haveText(x.name, x.unit)) + '</span>' : '') + '</span></span><b class="' + (x.ticked ? 'strike' : '') + '" style="white-space:nowrap">' + esc(fmtQty(x.qty, x.unit)) + '</b></div>';
       });
       m += '</section>';
     });
@@ -1054,6 +1059,7 @@ function renderSheet() {
     h += '<datalist id="units"><option value="g"><option value="kg"><option value="ml"><option value="L"><option value="tin"><option value="jar"><option value="pack"><option value="each"><option value="portion"><option value="canister"></datalist>';
     h += '<div class="grid2"><div><label class="f" for="fLoc">Where</label><select id="fLoc">' + locs().map(function (l) { return opt(l.id, l.name, i.loc || firstLoc('cupboard')); }).join('') + '</select></div><div><label class="f" for="fKind">Kind</label><select id="fKind">' + KINDS.map(function (k) { return opt(k[0], k[1], i.kind || 'food'); }).join('') + '</select></div></div>';
     h += '<div class="grid2"><div><label class="f" for="fUse">Use by (fresh)</label>' + dateBox('fUse', i.useBy || '') + '</div><div><label class="f" for="fBest">Best before</label>' + dateBox('fBest', i.bestBefore || '') + '</div></div>';
+    if (shopList().length) h += '<label class="f" for="fShop">Usual shop</label><select id="fShop">' + opt('', 'Any shop', i.shop || '') + shopList().map(function (sh) { return opt(sh, sh, i.shop || ''); }).join('') + '</select>';
     h += '<div class="grid2"><div><label class="f" for="fKeep">Keep at least</label><input type="number" inputmode="decimal" id="fKeep" value="' + esc(i.keepMin || '') + '" placeholder="blank = no alert"></div><div><label class="f" for="fAisle">Aisle</label><select id="fAisle">' + AISLES.map(function (a) { return opt(a, a, i.aisle || guessAisle(i.name || '')); }).join('') + '</select></div></div>';
     h += '<div class="grid2"><div><label class="f" for="fKcal">kcal per unit</label><input type="number" inputmode="decimal" id="fKcal" value="' + esc(i.kcalPerUnit || '') + '"></div><div><label class="f" for="fProt">Protein g per unit</label><input type="number" inputmode="decimal" id="fProt" value="' + esc(i.proteinPerUnit || '') + '"></div></div>';
     h += '<p class="mut small">kcal per unit matters for box food: it drives the days of cover. For "g" items, give kcal per gram (e.g. rice 3.6).</p>';
@@ -1067,8 +1073,13 @@ function renderSheet() {
     h += '<label class="f" for="sName">Name</label><input type="text" id="sName" value="' + esc(x.name || '') + '">';
     h += '<div class="grid2"><div><label class="f" for="sQty">Amount</label><input type="number" inputmode="decimal" id="sQty" value="' + esc(x.qty == null ? '' : x.qty) + '"></div><div><label class="f" for="sUnit">Unit</label><input type="text" id="sUnit" list="units" value="' + esc(x.unit || '') + '"></div></div>';
     h += '<datalist id="units"><option value="g"><option value="kg"><option value="ml"><option value="L"><option value="tin"><option value="pack"><option value="each"></datalist>';
-    h += '<label class="f" for="sAisle">Aisle</label><select id="sAisle">' + AISLES.map(function (a) { return opt(a, a, x.aisle || guessAisle(x.name || '')); }).join('') + '</select>';
+    h += '<div class="grid2"><div><label class="f" for="sAisle">Aisle</label><select id="sAisle">' + AISLES.map(function (a) { return opt(a, a, x.aisle || guessAisle(x.name || '')); }).join('') + '</select></div><div><label class="f" for="sShop">Shop</label><select id="sShop">' + opt('', 'Any shop', x.shop || (x.id ? '' : (ui.shopF && ui.shopF !== '*' ? ui.shopF : ''))) + shopList().map(function (sh) { return opt(sh, sh, x.shop || (x.id ? '' : ui.shopF)); }).join('') + '</select></div></div>';
     h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="saveShop">Save</button>' + (x.id && get(x.id) ? '<button class="btn danger" data-act="delShop">Remove</button>' : '') + '</div>';
+  } else if (s.type === 'shops') {
+    h = sheetHead('Shops', 'Where you buy things');
+    h += '<p class="mut small" style="margin-top:0">List items can be set to a shop, or left as "any shop". Stock items can have a usual shop, so they go to that shop\'s list.</p>';
+    (s.list || []).forEach(function (sh, k) { h += '<div class="row"><input type="text" class="shopName" data-k="' + k + '" value="' + esc(sh) + '" style="flex:1"><button class="btn alt sm" data-act="shopRm" data-k="' + k + '">Remove</button></div>'; });
+    h += '<div class="btns" style="margin-top:10px"><button class="btn alt" data-act="shopAddRow">+ Shop</button><button class="btn grow" data-act="shopsSave">Save</button></div>';
   } else if (s.type === 'day') {
     h = sheetHead(fmtD(s.date, true), 'Plan') + dayPane(s.date);
   } else if (s.type === 'recipe') {
@@ -1530,6 +1541,7 @@ ACT.saveItem = function (e, v) {
   i.id = i.id || uidK('item'); i.name = name; i.brand = (val('fBrand') || '').trim(); i.qty = num(val('fQty')); i.unit = val('fUnit').trim(); i.loc = val('fLoc'); i.kind = val('fKind');
   i.useBy = dval('fUse'); i.bestBefore = dval('fBest'); i.keepMin = val('fKeep') === '' ? '' : num(val('fKeep')); i.aisle = val('fAisle');
   i.kcalPerUnit = val('fKcal') === '' ? '' : num(val('fKcal')); i.proteinPerUnit = val('fProt') === '' ? '' : num(val('fProt')); i.note = val('fNote').trim();
+  if (document.getElementById('fShop')) i.shop = val('fShop');
   if (pp) { i.packSize = pp.q; i.packUnit = pp.u; } else { delete i.packSize; delete i.packUnit; }
   if (i.kind === 'water' && !i.unit) i.unit = 'L';
   var op = dval('fOpen'); if (op && op !== i.openedOn) { delete i.openedOn; if (i.useByOpened) { i.useBy = ''; delete i.useByOpened; } markOpened(i, op); if (!i.openedOn) i.openedOn = op; } else if (!op) delete i.openedOn;
@@ -1599,8 +1611,14 @@ ACT.selRecipe = function (e, v, el) { ui.recipeSel = el.getAttribute('data-id');
 ACT.openRecipe = function (e, v, el) { var id = el.getAttribute('data-id'); if (isDesk()) { ui.tab = 'recipes'; ui.recipeSel = id; render(); } else openSheet({ type: 'recipe', id: id }); };
 /* shopping */
 ACT.addShop = function () { openSheet({ type: 'shopItem', rec: {} }); };
+function shopsRead() { var l = []; document.querySelectorAll('.shopName').forEach(function (i) { l[+i.getAttribute('data-k')] = i.value.trim(); }); ui.sheet.list = l; }
+ACT.shopsOpen = function () { openSheet({ type: 'shops', list: shopList().length ? shopList().slice() : ['Tesco', 'Lidl'] }); };
+ACT.shopAddRow = function () { shopsRead(); ui.sheet.list.push(''); renderSheet(); var ins = document.querySelectorAll('.shopName'); if (ins.length) ins[ins.length - 1].focus(); };
+ACT.shopRm = function (e, v, el) { shopsRead(); ui.sheet.list.splice(+el.getAttribute('data-k'), 1); renderSheet(); };
+ACT.shopsSave = function () { shopsRead(); var st = clone(get('settings') || { id: 'settings' }), seen = {}; st.shops = ui.sheet.list.filter(function (x) { var k = norm(x); if (!x || seen[k]) return false; seen[k] = 1; return true; }); put(st); if (ui.shopF && ui.shopF !== '*' && st.shops.indexOf(ui.shopF) < 0) ui.shopF = '*'; closeSheet(); render(); publishCard(); toast('Shops saved'); };
+ACT.shopFilter = function (e, v) { ui.shopF = v; render(); };
 ACT.editShop = function (e, v, el) { var x = get(el.getAttribute('data-id')); if (x) openSheet({ type: 'shopItem', rec: clone(x) }); };
-ACT.saveShop = function () { var x = clone(ui.sheet.rec), n = val('sName').trim(); if (!n) { toast('Give it a name'); return; } x.id = x.id || uidK('shop'); x.name = n; x.qty = num(val('sQty')); x.unit = val('sUnit').trim(); x.aisle = val('sAisle'); x.why = x.why || 'Added by ' + meName(); x.ticked = !!x.ticked; put(x); closeSheet(); render(); };
+ACT.saveShop = function () { var x = clone(ui.sheet.rec), n = val('sName').trim(); if (!n) { toast('Give it a name'); return; } x.id = x.id || uidK('shop'); x.name = n; x.qty = num(val('sQty')); x.unit = val('sUnit').trim(); x.aisle = val('sAisle'); x.shop = val('sShop') || ''; x.why = x.why || 'Added by ' + meName(); x.ticked = !!x.ticked; put(x); closeSheet(); render(); };
 ACT.delShop = function () { del(ui.sheet.rec.id); closeSheet(); render(); };
 ACT.tickShop = function (e, v, el) { var x = clone(get(el.getAttribute('data-id'))); x.ticked = !x.ticked; put(x); render(); };
 ACT.clearTicked = function () { all('shop').filter(function (x) { return x.ticked; }).forEach(function (x) { del(x.id); }); render(); };
@@ -1652,7 +1670,9 @@ function publishCard() {
     useSoon: us.slice(0, 5).map(function (i) { return { name: i.name, qty: fmtQty(i.qty, i.unit), useBy: i.useBy, off: daysUntil(i.useBy) < 0 }; }),
     useSoonCount: us.length, lowCount: lo.length, low: lo.slice(0, 5).map(function (i) { return i.name; }), toBuy: shop,
     cover: hasBoxes ? { days: Math.floor(c.days), limit: c.limit, food: round1(c.food), water: round1(c.water), fuel: c.fuelDays == null ? null : round1(c.fuelDays) } : null,
-    expiring: ex.length
+    expiring: ex.length,
+    meals: p ? MEALS.map(function (mm) { return (p.meals[mm[0]] || []).map(function (x) { return { meal: mm[1], name: recipeName(x), out: x.out ? (x.where || 'out') : '', cooked: !!x.cooked }; }); }).reduce(function (a, b) { return a.concat(b); }, []) : [],
+    shop: all('shop').filter(function (x) { return !x.ticked; }).sort(function (a, b) { return (a.shop || '~') < (b.shop || '~') ? -1 : (a.shop || '~') > (b.shop || '~') ? 1 : (a.name < b.name ? -1 : 1); }).slice(0, 24).map(function (x) { return { name: x.name, qty: fmtQty(x.qty, x.unit), shop: x.shop || '' }; })
   };
   var attention = [];
   us.forEach(function (i) { var n = daysUntil(i.useBy); attention.push({ id: 'use_' + i.id + '_' + i.useBy, level: n <= 0 ? 'action' : 'soon', title: (n < 0 ? 'Check or bin: ' : n === 0 ? 'Use today: ' : 'Use soon: ') + i.name, sub: fmtQty(i.qty, i.unit) + ' · ' + LOC_NAME[i.loc] + ' · use by ' + fmtD(i.useBy), due: i.useBy, open: { view: 'today' } }); });
