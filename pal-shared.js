@@ -244,14 +244,63 @@ window.PalSync = (function () {
   // configured below our requested page size. A table that fits in one
   // page costs exactly one request, same as before.
   // v1.12: opts.shared — see changelog. Default (no opts) is unchanged.
+  // v1.15.0 (PERF-002): changed-rows pull. The first read of a table in a page session is the full read below, and its rows are kept in memory. Later
+  // reads of the same table ask only for rows with updated_at after the newest one already held (minus a 2-minute overlap) and merge them into the held
+  // rows, so a 60-second poll costs one tiny request instead of the whole table. Needs the server-side updated_at trigger (supabase/migrations/002).
+  // A full read is forced again after 30 minutes, after tombstone compaction, on any error, for opts.full, and always when the switch is off:
+  // localStorage pal_delta_off = '1' or window.PAL_DELTA_PULL === false. Held rows are never written to localStorage.
+  const _deltaCache = {};
+  const DELTA_FULL_EVERY_MS = 30 * 60000, DELTA_OVERLAP_MS = 2 * 60000;
+  function _deltaOn() {
+    try { if (window.PAL_DELTA_PULL === false || localStorage.getItem('pal_delta_off') === '1') return false; } catch (e) {}
+    return true;
+  }
+  function _deltaRows(c) { return Object.keys(c.rows).map(function (k) { return c.rows[k]; }); }
   async function fetchTableRows(tableName, opts) {
     if (!hasSession()) return [];
     const shared = !!(opts && opts.shared);
+    const ck = tableName + '|' + _userId + '|' + (shared ? 's' : 'u');
+    const c = _deltaCache[ck];
+    if (_deltaOn() && !(opts && opts.full) && c && c.since && Date.now() - c.fullAt < DELTA_FULL_EVERY_MS) {
+      try {
+        const since = new Date(Date.parse(c.since) - DELTA_OVERLAP_MS).toISOString();
+        const part = await _fetchRowsPaged(tableName, shared, '&updated_at=gt.' + encodeURIComponent(since));
+        part.forEach(function (r) {
+          const k = (shared ? r.user_id + '|' : '') + r.record_key;
+          c.rows[k] = r;
+          if (r.updated_at && (!c.since || r.updated_at > c.since)) c.since = r.updated_at;
+        });
+        return _finishRows(_deltaRows(c), shared);
+      } catch (e) { delete _deltaCache[ck]; /* fall through to a full read */ }
+    }
+    const all = await _fetchRowsPaged(tableName, shared, '');
+    if (_deltaOn()) {
+      const nc = { rows: {}, since: '', fullAt: Date.now() };
+      all.forEach(function (r) { nc.rows[(shared ? r.user_id + '|' : '') + r.record_key] = r; if (r.updated_at && r.updated_at > nc.since) nc.since = r.updated_at; });
+      _deltaCache[ck] = nc;
+    }
+    return _finishRows(all, shared);
+  }
+  function _finishRows(all, shared) {
+    all = all.slice().sort(function (a, b) { return a.record_key < b.record_key ? -1 : a.record_key > b.record_key ? 1 : 0; });
+    if (shared) {
+      // Two users can each hold a row for the same record_key (e.g. both
+      // wrote '__settings__' before sharing was wired up). Keep the newest.
+      const byKey = {};
+      all.forEach(function (r) {
+        const cur = byKey[r.record_key];
+        if (!cur || (r.updated_at || '') > (cur.updated_at || '')) byKey[r.record_key] = r;
+      });
+      all = Object.keys(byKey).sort().map(function (k) { return byKey[k]; });
+    }
+    return all;
+  }
+  async function _fetchRowsPaged(tableName, shared, extraFilter) {
     const PAGE = 1000;
     const basePath = shared
-      ? '/' + tableName + '?select=user_id,record_key,data,updated_at&order=record_key.asc,user_id.asc'
+      ? '/' + tableName + '?select=user_id,record_key,data,updated_at&order=record_key.asc,user_id.asc' + extraFilter
       : '/' + tableName + '?user_id=eq.' + _userId +
-        '&select=record_key,data,updated_at&order=record_key.asc';
+        '&select=record_key,data,updated_at&order=record_key.asc' + extraFilter;
     let all = [];
     for (;;) {
       const res = await sbFetch(basePath, 'GET', null, {
@@ -270,16 +319,6 @@ window.PalSync = (function () {
         const err = new Error('pagination stalled fetching ' + tableName + ' (' + all.length + ' of ' + total + ' rows)');
         err.status = 500; throw err;
       }
-    }
-    if (shared) {
-      // Two users can each hold a row for the same record_key (e.g. both
-      // wrote '__settings__' before sharing was wired up). Keep the newest.
-      const byKey = {};
-      all.forEach(function (r) {
-        const cur = byKey[r.record_key];
-        if (!cur || (r.updated_at || '') > (cur.updated_at || '')) byKey[r.record_key] = r;
-      });
-      all = Object.keys(byKey).sort().map(function (k) { return byKey[k]; });
     }
     return all;
   }
@@ -318,6 +357,7 @@ window.PalSync = (function () {
       'Prefer': 'return=minimal,count=exact'
     });
     if (!res.ok) { const err = new Error(res.status + ' ' + (await res.text())); err.status = res.status; throw err; }
+    Object.keys(_deltaCache).forEach(function (k) { if (k.indexOf(tableName + '|') === 0) delete _deltaCache[k]; });   // v1.15.0: rows were removed server-side; read in full next time
     const total = parseInt((res.headers.get('Content-Range') || '').split('/')[1], 10);
     return { deleted: isNaN(total) ? null : total };
   }
@@ -1719,7 +1759,7 @@ window.PalShared = (function () {
   function appGet() { return _appInfo ? { id: _appInfo.id, name: _appInfo.name, version: _appInfo.version, parts: _appInfo.parts.map(function (x) { return { id: x.id, name: x.name, version: x.version }; }) } : null; }
   function appLabel() { return _appInfo ? _appInfo.name + ' v' + _appInfo.version : ''; }
 
-  api.VERSION = '1.14.0';
+  api.VERSION = '1.15.0';
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
