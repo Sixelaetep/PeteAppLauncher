@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.14</title>
+<title>Larder v1.15</title>
 <!--
+  Larder v1.15 (LAR-018, 19 Dec 2026): close matches. closeMatches(name) suggests kitchen stock sharing key words with a missing ingredient (descriptor words like diced/fresh ignored); shown as 'Could use' chips on Today's tonight card, the short-of sheet and the log's Not in stock box; a tap saves settings.aliases. Stock items get aka[] ('Also called'), matched exactly by matchStock.
   Larder v1.14 (LAR-017, 19 Dec 2026): Dogs on Today (feed ticks for each dog at breakfast and dinner take a serving off stock of kind 'pet'; days left, restock by, add to list; feed_YYYY-MM-DD records; settings.pets [{id,name,g}]). Food & drink tracker is Pete only (one log row who:'pete' with eat: 2 or 1); stock still comes off for everyone who ate.
   Larder v1.13 (LAR-015, 19 Dec 2026): "Match stock" on missing ingredients (recipe short-of and log Not in stock): links a recipe name to a stock item kept under another name (settings.aliases, norm(name) -> item name), used by matchStock everywhere.
   Larder v1.12 (LAR-013, 19 Dec 2026): shops (list items per shop, usual shop on stock, filter chips); launcher card gets today's meals and the shopping list.
@@ -178,7 +179,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.14';
+var PAL_APP_VERSION = '1.15';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -531,6 +532,24 @@ function sumByName(name, unit) {   // the same thing can sit in several places (
   return tot;
 }
 /* stock that matches an ingredient name, best match first (exact, then one name containing the other), never box stock unless asked */
+/* v1.15 close matches: stock that could stand in for a recipe's ingredient (diced lamb shoulder <- Lamb Shoulder). Suggested, never used until confirmed. */
+var DESCR = {}; 'fresh dried diced chopped sliced minced ground whole large small medium finely roughly trimmed boneless skinless lean free range tin tinned can canned jar pack packet frozen raw cooked and with for the serve optional about plus extra light heavy good quality'.split(' ').forEach(function (w) { DESCR[w] = 1; });
+function sing(w) { return w.length > 4 && /oes$/.test(w) ? w.slice(0, -2) : w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w; }
+function sigWords(s) { return norm(s).split(' ').filter(function (w) { return w.length > 2 && !DESCR[w] && !/^\d/.test(w); }).map(sing); }
+function closeMatches(name, max) {
+  if (matchStock(name).length) return [];
+  var ws = sigWords(name); if (!ws.length) return [];
+  var seen = {}, out = [];
+  all('item').filter(function (i) { return !isBox(i.loc) && i.kind !== 'leftover' && i.kind !== 'pet' && num(i.qty) > 0; }).forEach(function (i) {
+    var iw = sigWords(i.name + ' ' + (i.aka || []).join(' ')), sc = ws.filter(function (w) { return iw.indexOf(w) >= 0; }).length;
+    if (sc) out.push({ item: i, score: sc / Math.max(ws.length, iw.length) + sc });
+  });
+  return out.sort(function (a, b) { return b.score - a.score || byUseBy(a.item, b.item); }).filter(function (o) { var k = norm(o.item.name); if (seen[k]) return false; seen[k] = 1; return true; }).slice(0, max || 3).map(function (o) { return o.item; });
+}
+function closeHtml(name, act, extra) {
+  var cm = closeMatches(name, 2); if (!cm.length) return '';
+  return '<div class="small" style="margin-top:4px">Could use: ' + cm.map(function (i) { return '<button class="chip t-mut" data-act="' + act + '" data-n="' + esc(name) + '" data-id="' + esc(i.id) + '"' + (extra || '') + '>' + esc(i.name + (i.brand ? ' · ' + i.brand : '') + ' · ' + locName(i.loc)) + '</button>'; }).join(' ') + '</div>';
+}
 function matchedTo(name) { var a = (settings().aliases || {}); return a[norm(name)] || ''; }
 function matchStock(name, opts) {
   var n = norm(name); if (!n) return [];
@@ -538,7 +557,7 @@ function matchStock(name, opts) {
   var list = all('item').filter(function (i) { return (withBoxes || !isBox(i.loc)) && i.kind !== 'leftover' && i.kind !== 'pet' && num(i.qty) > 0; });
   var al = matchedTo(name);   // v1.13: "Match stock" — a recipe's name for something kept under another name
   if (al) { var am = list.filter(function (i) { return norm(i.name) === norm(al); }); if (am.length) return am.sort(byUseBy); }
-  var exact = list.filter(function (i) { return norm(i.name) === n; });
+  var exact = list.filter(function (i) { return norm(i.name) === n || (i.aka || []).some(function (a) { return norm(a) === n; }); });   // v1.15: aka = names recipes use for it
   if (exact.length) return exact.sort(byUseBy);
   var words = n.split(' ').filter(function (w) { return w.length > 2; });
   var part = list.filter(function (i) { var m = norm(i.name); return m.indexOf(n) >= 0 || n.indexOf(m) >= 0 || (words.length && words.every(function (w) { return m.indexOf(w) >= 0; })); });
@@ -772,6 +791,7 @@ VIEWS.today = function () {
     if (r) m += '<p class="mut" style="margin:0">Makes ' + (din.make || r.servings || '?') + (r.timeMin ? ' · ' + r.timeMin + ' min' : '') + ' · ' + fmtN(din.kcal || r.kcal || 0) + ' kcal · ' + Math.round(din.protein || r.protein || 0) + ' g each</p>';
     var miss = r ? missingFor(r, din.make || r.servings) : [];
     if (r) m += '<p class="small ' + (miss.length ? 't-amber' : 't-green') + '" style="margin:8px 0 0">' + (miss.length ? 'Short of: ' + esc(miss.join(', ')) : 'All ingredients in stock.') + '</p>';
+    miss.forEach(function (nm) { var ch = closeHtml(nm, 'closeUse'); if (ch) m += ch.replace('Could use: ', 'For ' + esc(nm) + ', use ') ; });
     if (din.note) m += '<p class="small" style="margin:6px 0 0">' + esc(din.note) + '</p>';
     m += '<div class="btns" style="margin-top:12px">' + (din.cooked ? '' : '<button class="btn grow" data-act="cooked" data-date="' + t + '" data-meal="dinner" data-i="0">Cooked it</button>') + '<button class="btn alt" data-act="editDay" data-date="' + t + '">Change</button>' + (r ? '<button class="btn alt" data-act="openRecipe" data-id="' + r.id + '">Recipe</button>' : '') + '</div></section>';
   } else {
@@ -1083,6 +1103,7 @@ function renderSheet() {
     h += '<div class="grid2"><div><label class="f" for="fName">Name</label><input type="text" id="fName" autocomplete="off" value="' + esc(i.name || '') + '" placeholder="Type to search stock"></div><div><label class="f" for="fBrand">Brand</label><input type="text" id="fBrand" list="brandList" autocomplete="off" value="' + esc(i.brand || '') + '" placeholder="Search or add"></div></div><div id="fNameSug"></div>' + brandList(i.name);
     h += '<p class="mut small" style="margin:4px 0 0">One row per pack: the same thing from two brands is two rows, so Cooked it can ask which one you used.</p>';
     h += '<div class="grid2"><div><label class="f" for="fQty">Amount</label><input type="number" inputmode="decimal" id="fQty" value="' + esc(i.qty == null ? '' : i.qty) + '"></div><div><label class="f" for="fUnit">Unit</label><input type="text" id="fUnit" list="units" value="' + esc(i.unit || '') + '" placeholder="g, kg, ml, L, tin, each"></div></div>';
+    h += '<label class="f" for="fAka">Also called (names recipes use)</label><input type="text" id="fAka" value="' + esc((i.aka || []).join(', ')) + '" placeholder="e.g. diced lamb, lamb chunks"><p class="mut small" style="margin:2px 0 0">Comma-separated. Recipes asking for any of these use this item.</p>';
     h += '<label class="f" for="fPack">Pack size (for tins, jars, packs)</label><input type="text" id="fPack" value="' + esc(num(i.packSize) ? i.packSize + ' ' + i.packUnit : '') + '" placeholder="e.g. 400 g each tin"><p class="mut small" style="margin:2px 0 0">Count it in tins or jars and give the size, so recipes asking for grams take the right number.</p>';
     h += '<datalist id="units"><option value="g"><option value="kg"><option value="ml"><option value="L"><option value="tin"><option value="jar"><option value="pack"><option value="each"><option value="portion"><option value="canister"></datalist>';
     h += '<div class="grid2"><div><label class="f" for="fLoc">Where</label><select id="fLoc">' + locs().map(function (l) { return opt(l.id, l.name, i.loc || firstLoc('cupboard')); }).join('') + '</select></div><div><label class="f" for="fKind">Kind</label><select id="fKind">' + KINDS.map(function (k) { return opt(k[0], k[1], i.kind || 'food'); }).join('') + '</select></div></div>';
@@ -1206,7 +1227,7 @@ function missingSheet(s) {
   if (!lines.length) return h + '<p>All sorted.</p><button class="btn" style="width:100%" data-act="missingDone">Done</button>';
   lines.forEach(function (l, k) {
     var listed = onList(l.name);
-    h += '<div class="row"><span><b>' + esc(l.name) + '</b> <span class="mut small">' + (l.short ? 'short by ' : 'need ') + esc(fmtQty(l.qty, l.unit)) + '</span>' + (listed ? '<div class="small t-green">Already on the shopping list</div>' : '') + '</span><span class="btns">' +
+    h += '<div class="row"><span><b>' + esc(l.name) + '</b> <span class="mut small">' + (l.short ? 'short by ' : 'need ') + esc(fmtQty(l.qty, l.unit)) + '</span>' + (listed ? '<div class="small t-green">Already on the shopping list</div>' : '') + closeHtml(l.name, 'closeUse') + '</span><span class="btns">' +
       (listed ? '' : '<button class="btn alt sm" data-act="missShop" data-k="' + k + '">Add to list</button>') + '<button class="btn alt sm" data-act="missMatch" data-k="' + k + '">Match stock</button><button class="btn alt sm" data-act="missHave" data-k="' + k + '">I have it</button></span></div>';
   });
   h += '<div class="btns" style="margin-top:12px"><button class="btn grow" data-act="missAllShop">Add all to list</button><button class="btn alt" data-act="missingDone">Done</button></div>';
@@ -1226,7 +1247,7 @@ function logSheet(s) {
     if (uses.length) h += '<p class="mut small">Takes from stock: ' + esc(uses.join(', ')) + '</p>';
     if (miss.length) {
       h += '<div class="box" style="margin:8px 0"><p class="small t-amber" style="margin:0 0 4px"><b>Not in stock:</b> is something missing from the stock list, or is this not from our stock?</p>';
-      miss.forEach(function (m, k) { h += '<div class="row"><span>' + esc(m) + '</span><span class="btns"><button class="btn alt sm" data-act="logMatch" data-k="' + k + '">Match stock</button><button class="btn alt sm" data-act="logAddStock" data-k="' + k + '">Add to stock</button></span></div>'; });
+      miss.forEach(function (m, k) { h += '<div class="row"><span>' + esc(m) + closeHtml(m, 'closeUse') + '</span><span class="btns"><button class="btn alt sm" data-act="logMatch" data-k="' + k + '">Match stock</button><button class="btn alt sm" data-act="logAddStock" data-k="' + k + '">Add to stock</button></span></div>'; });
       h += '</div>';
     }
     if (p.free) h += '<p class="mut small">No recipe for this yet. Claude will ask you what goes in it, so next time it can take things out of stock.</p>';
@@ -1554,6 +1575,7 @@ function setMatch(name, target) { var st = clone(get('settings') || { id: 'setti
 ACT.matchPick = function (e, v, el) { var i = get(el.getAttribute('data-id')), s = ui.sheet; if (!i) return; setMatch(s.name, i.name); toast('"' + s.name + '" now uses ' + i.name); openSheet(s.back); render({ keepSheet: true }); };
 ACT.matchClear = function () { setMatch(ui.sheet.name, ''); toast('Unmatched'); renderSheet(); render({ keepSheet: true }); };
 ACT.matchBack = function () { openSheet(ui.sheet.back); };
+ACT.closeUse = function (e, v, el) { var nm = el.getAttribute('data-n'), i = get(el.getAttribute('data-id')); if (!nm || !i) return; setMatch(nm, i.name); toast('"' + nm + '" now uses ' + i.name); if (ui.sheet) { renderSheet(); render({ keepSheet: true }); } else render(); };
 ACT.missingDone = function () { backToDay(ui.sheet.date); };
 ACT.moveMeal = function (e, v, el) { openSheet({ type: 'move', date: el.getAttribute('data-date'), meal: el.getAttribute('data-meal'), i: +el.getAttribute('data-i') }); };
 ACT.mvQuick = function (e, v) { var d = document.getElementById('mvDate'); d.value = fmtFull(addDays(ui.sheet.date, +v)); var hn = document.getElementById('mvDateHint'); if (hn) hn.textContent = ''; };
@@ -1609,7 +1631,7 @@ ACT.saveItem = function (e, v) {
   var i = clone(ui.sheet.rec), name = val('fName').trim(); if (!name) { toast('Give it a name'); return; }
   if (badDate(['fUse', 'fBest', 'fOpen'])) return;
   var pk = val('fPack').trim(), pp = parsePack(pk.replace(/\s*each.*$|\s*per.*$/i, '')); if (pk && !pp) { toast('Pack size like "400 g" or "1 L"'); return; }
-  i.id = i.id || uidK('item'); i.name = name; i.brand = (val('fBrand') || '').trim(); i.qty = num(val('fQty')); i.unit = val('fUnit').trim(); i.loc = val('fLoc'); i.kind = val('fKind');
+  i.id = i.id || uidK('item'); i.name = name; i.brand = (val('fBrand') || '').trim(); i.qty = num(val('fQty')); i.unit = val('fUnit').trim(); i.loc = val('fLoc'); i.kind = val('fKind'); var akv = (val('fAka') || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); if (akv.length) i.aka = akv; else delete i.aka;
   i.useBy = dval('fUse'); i.bestBefore = dval('fBest'); i.keepMin = val('fKeep') === '' ? '' : num(val('fKeep')); i.aisle = val('fAisle');
   i.kcalPerUnit = val('fKcal') === '' ? '' : num(val('fKcal')); i.proteinPerUnit = val('fProt') === '' ? '' : num(val('fProt')); i.note = val('fNote').trim();
   if (document.getElementById('fShop')) i.shop = val('fShop');
