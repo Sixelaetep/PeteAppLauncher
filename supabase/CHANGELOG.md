@@ -8,3 +8,4 @@
 Earlier history (before this file) is in `PeteAppsChangeLog.md` under the Supabase and PalSync entries.
 
 - 19 Dec 2026: schema exported by Pete and saved as `schema-snapshot.json` (no database change).
+- 19 Dec 2026: the schema snapshot was removed from the public repo and now lives in the project's shared folder (`/mnt/project-files/supabase/schema-snapshot.json`). No database change.
