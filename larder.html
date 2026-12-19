@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.08</title>
+<title>Larder v1.09</title>
 <!--
+  Larder v1.09 (LAR-010, 19 Dec 2026): logging something not in stock lists what is missing with Add to stock; "Not from our stock" replaces Bought out.
   Larder v1.08 (LAR-009, 19 Dec 2026): opened date on stock; first use marks a jar or carton opened and sets its use-by from a typical opened shelf life. Date boxes take plain English (tomorrow, next Fri, 25/12, 9/27); dates shown UK style with the year when not this year.
   Larder v1.07 (LAR-008, 19 Dec 2026): Recipe? on meals without a recipe (link from library or add a simple one); oldest-bought used first; Have X on the shopping list; box rotation; check nudges; Gigs & Trips booked meals.
   Larder v1.06 (LAR-007, 19 Dec 2026): food and drink log on Today (kcal, protein, water for Pete and Lex); logging deducts stock; bought-out option; logs sync to Gym Tracker.
@@ -172,7 +173,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.08';
+var PAL_APP_VERSION = '1.09';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -1145,8 +1146,14 @@ function logSheet(s) {
     var p = s.pick;
     h += '<section class="sec box"><p class="lbl">' + esc(p.name) + '</p><div class="grid3"><div><label class="f" for="lgN">' + (p.unitLabel || 'Portions') + '</label><input type="number" step="0.5" id="lgN" value="' + esc(p.n || 1) + '"></div><div><label class="f" for="lgK">kcal each</label><input type="number" id="lgK" value="' + esc(Math.round(num(p.kcal))) + '"></div><div><label class="f" for="lgP">Protein g each</label><input type="number" id="lgP" value="' + esc(round1(num(p.protein))) + '"></div>' + (drink ? '<div><label class="f" for="lgMl">ml each</label><input type="number" id="lgMl" value="' + esc(num(p.ml)) + '"></div>' : '') + '</div>';
     if (p.itemId && (get(p.itemId) || {}).kind !== 'leftover' && !(get(p.itemId) || {}).openedOn) h += '<label class="row" style="cursor:pointer"><span>I opened it just now</span><input type="checkbox" id="lgOpen"></label>';
-    h += '<label class="row" style="cursor:pointer"><span>Bought out (don\'t take from stock)</span><input type="checkbox" id="lgOut"' + (p.out ? ' checked' : '') + '></label>';
-    if (p.uses && p.uses.length) h += '<p class="mut small">Takes from stock: ' + esc(p.uses.join(', ')) + '</p>';
+    h += '<label class="row" style="cursor:pointer"><span>Not from our stock (bought out, given, at work)</span><input type="checkbox" id="lgOut"' + (p.out ? ' checked' : '') + '></label>';
+    var uses = logUses(p, 1).map(function (u) { return u.name; }), miss = logMissing(p);
+    if (uses.length) h += '<p class="mut small">Takes from stock: ' + esc(uses.join(', ')) + '</p>';
+    if (miss.length) {
+      h += '<div class="box" style="margin:8px 0"><p class="small t-amber" style="margin:0 0 4px"><b>Not in stock:</b> is something missing from the stock list, or is this not from our stock?</p>';
+      miss.forEach(function (m, k) { h += '<div class="row"><span>' + esc(m) + '</span><button class="btn alt sm" data-act="logAddStock" data-k="' + k + '">Add to stock</button></div>'; });
+      h += '</div>';
+    }
     if (p.free) h += '<p class="mut small">No recipe for this yet. Claude will ask you what goes in it, so next time it can take things out of stock.</p>';
     h += '<div class="btns" style="margin-top:10px"><button class="btn grow" data-act="logSave">Log it</button><button class="btn alt" data-act="logBack">Back</button></div></section>';
     return h;
@@ -1167,6 +1174,12 @@ function logSheet(s) {
 }
 function guessMeal() { var hr = new Date().getHours(); return hr < 11 ? 'breakfast' : hr < 15 ? 'lunch' : hr < 17 ? 'snack' : hr < 21 ? 'dinner' : 'snack'; }
 /* what logging takes from stock: recipe ingredients scaled to the portions (first matching pack, oldest first), or the item itself */
+/* things this log would need that the kitchen doesn't have */
+function logMissing(p) {
+  if (p.recipeId) { var r = get(p.recipeId); if (!r) return []; return (r.ingredients || []).filter(function (g) { return g.name && !g.pantry && !g.optional && !matchStock(g.name).length; }).map(function (g) { return g.name; }); }
+  if (p.free && p.name) return matchStock(p.name).length ? [] : [p.name];
+  return [];
+}
 function logUses(pick, n) {
   var out = [];
   if (pick.recipeId) { var r = get(pick.recipeId); if (r) { var sc = n / (num(r.servings) || 1); (r.ingredients || []).forEach(function (g) { if (g.pantry || g.optional || !g.name) return; var st = matchStock(g.name)[0]; if (st && num(g.qty)) out.push({ itemId: st.id, name: g.name, qty: round1(num(g.qty) * sc), unit: g.unit || '' }); }); } }
@@ -1319,6 +1332,11 @@ function confirmCooked() {
 
 /* ═══════════ actions ═══════════ */
 var ACT = {};
+ACT.logAddStock = function (e, v, el) {
+  var s = ui.sheet, name = logMissing(s.pick)[+el.getAttribute('data-k')]; if (!name) return;
+  var back = clone(s), ai = guessAisle(name);
+  openSheet({ type: 'item', rec: { name: name, qty: 1, unit: 'each', aisle: ai, loc: firstLoc(/Meat|Dairy|Fruit/.test(ai) ? 'fridge' : /Frozen/.test(ai) ? 'freezer' : 'cupboard'), kind: 'food' }, back: back });
+};
 /* a planned meal with no recipe: link one from the library, or add a simple one */
 function sameNamed(text) { var n = norm(text), out = []; all('plan').forEach(function (p) { if (p.date < todayStr()) return; MEALS.forEach(function (mm) { (p.meals[mm[0]] || []).forEach(function (x, i) { if (!x.cooked && needsRecipe(x) && norm(x.text) === n) out.push({ date: p.date, meal: mm[0], i: i }); }); }); }); return out; }
 function linkRecipeSheet(s) {
