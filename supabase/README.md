@@ -13,7 +13,7 @@ The live schema export (tables, columns, policies, indexes, function names) is N
 
 ## Rules for every thread
 1. Any change to tables, policies, triggers, indexes or edge functions gets a numbered file in `migrations/` and an entry in `CHANGELOG.md` in the same release, saying which app version needs it.
-2. Pete runs the SQL in the Supabase SQL editor (no connector is attached); Claude never assumes it has been run until Pete says so.
+2. Pete runs the SQL in the Supabase SQL editor, or (since 19 Dec 2026, Supabase connector attached) Claude applies a migration through the connector only after Pete says yes to that migration. Claude never assumes it has been run until it has been run and checked.
 3. Every migration is safe to re-run and has a rollback.
 4. Do not store keys or service-role secrets in this repo.
 

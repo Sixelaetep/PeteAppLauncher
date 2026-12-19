@@ -7,7 +7,7 @@ out=${1:-versions.json}
 {
   echo '{'
   first=1
-  for f in index.html GigsAndTrips.html work-tools.html work-planner.html on-budget.html reading-tracker.html claim-tracker.html gym-tracker.html horizon.html fantasy-football-tracker.html media-app.html html-vault.html; do
+  for f in index.html GigsAndTrips.html work-tools.html work-planner.html on-budget.html reading-tracker.html claim-tracker.html gym-tracker.html horizon.html fantasy-football-tracker.html media-app.html html-vault.html larder.html; do
     [ -f "$f" ] || continue
     v=$(sed -n 's/.*<title>\([^<]*\)<\/title>.*/\1/p' "$f" | head -1 | grep -o 'v[0-9][0-9.]*' | head -1 | tr -d v)
     [ -n "$v" ] || { echo "no version in <title> of $f" >&2; exit 1; }
