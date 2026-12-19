@@ -1759,7 +1759,7 @@ window.PalShared = (function () {
   function appGet() { return _appInfo ? { id: _appInfo.id, name: _appInfo.name, version: _appInfo.version, parts: _appInfo.parts.map(function (x) { return { id: x.id, name: x.name, version: x.version }; }) } : null; }
   function appLabel() { return _appInfo ? _appInfo.name + ' v' + _appInfo.version : ''; }
 
-  api.VERSION = '1.15.0';
+  api.VERSION = '1.16.0';
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
@@ -1784,7 +1784,7 @@ window.PalShared = (function () {
   'use strict';
   if (window.PalXmas) return;
 
-  var VERSION = '1.0.0', KEY = 'pal_xmas_cfg';
+  var VERSION = '1.1.0', KEY = 'pal_xmas_cfg';
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var DIM = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -2036,7 +2036,7 @@ window.PalShared = (function () {
   }
   function snowStart() {
     if (S.cv || nested() || !document.body) return;   // a page nested in an app is covered by the outer app's snow
-    if (reduced() || saveData() || !config().snow) return;
+    return;   // v1.16.0 (PERF-004, Pete 19 Dec): falling snow removed (it was about 99% of the idle CPU cost); lights, hats, countdown and decorations stay. Kept as a stub so the rest of this module is unchanged.
     var cv = document.createElement('canvas'); cv.id = 'pxmSnow'; cv.className = 'pxm-layer'; cv.setAttribute('aria-hidden', 'true');
     document.body.appendChild(cv); S.cv = cv; S.cx = cv.getContext('2d');
     if (!S.cx) { cv.remove(); S.cv = null; return; }
@@ -2175,11 +2175,6 @@ window.PalShared = (function () {
     box.appendChild(hint);
 
     box.appendChild(lbl('Effects'));
-    var snowRow = el('label', 'display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 8px;border-radius:12px;cursor:pointer');
-    var snowCb = document.createElement('input'); snowCb.type = 'checkbox'; snowCb.style.cssText = 'width:20px;height:20px;margin:0;flex:none;accent-color:#d92b3a';
-    var st = el('span', 'display:flex;flex-direction:column;flex:1'); st.appendChild(el('b', 'font:600 14px var(--f,system-ui)', 'Falling snow')); st.appendChild(el('small', 'font:400 12px var(--f,system-ui);color:var(--ink3,#999)', 'Lights and hats stay on when this is off. Snow is also skipped if your device asks for reduced motion.'));
-    snowRow.appendChild(snowCb); snowRow.appendChild(st); box.appendChild(snowRow);
-    snowCb.addEventListener('change', function () { setConfig({ snow: snowCb.checked }); refresh(); });
 
     var bar = el('div', 'display:flex;gap:8px;margin-top:16px');
     function btn(t, primary, fn) {
@@ -2193,7 +2188,7 @@ window.PalShared = (function () {
 
     function refresh() {
       var c = config(), a = active(), cd = countdown();
-      radios[c.mode].checked = true; snowCb.checked = c.snow;
+      radios[c.mode].checked = true;
       var dis = c.mode !== 'auto';
       [ps, pe].forEach(function (p) { p.sels.forEach(function (s) { s.disabled = dis; }); p.row.style.opacity = dis ? '.45' : '1'; });
       status.textContent = (a ? 'On now. ' + cd.icon + ' ' + cd.text + '.' : 'Off now.' + (c.mode === 'auto' ? ' Switches on ' + fmtMD(c.s) + '.' : ''));
