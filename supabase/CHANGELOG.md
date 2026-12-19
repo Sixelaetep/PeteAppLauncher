@@ -3,7 +3,7 @@
 | Date | Migration | What | Needed by | Status |
 |---|---|---|---|---|
 | 15 Dec 2026 | (earlier, not in repo) | RLS own-rows verified on work_planner; truncate/trigger/references revoked | all apps | in place |
-| 19 Dec 2026 | 002-server-updated-at-and-index.sql | Server-side updated_at trigger and (user_id, updated_at) index on every sync table | changed-rows pull (not built yet) | NOT RUN: waiting for Pete |
+| 19 Dec 2026 | 002-server-updated-at-and-index.sql | Server-side updated_at trigger and (user_id, updated_at) index on every sync table | changed-rows pull (pal-shared 1.15.0) | RUN by Pete 19 Dec 2026 (success returned) |
 
 Earlier history (before this file) is in `PeteAppsChangeLog.md` under the Supabase and PalSync entries.
 
