@@ -28,7 +28,14 @@ done
 lv=$(grep -o "const LAUNCHER_VERSION = 'v[0-9.]*'" index.html | grep -o "[0-9][0-9.]*")
 grep -q "v$lv" "$cl" || say "index.html is v$lv but v$lv is not in $cl"
 
-# 4. No conflict markers in any shipped file.
+# 4. versions.json must match the page titles (the launcher's update check reads it).
+if [ ! -f versions.json ]; then say "versions.json is missing (run tools/make-versions.sh)"
+else
+  tools/make-versions.sh /tmp/versions.expected || fail=1
+  cmp -s versions.json /tmp/versions.expected || say "versions.json is out of date (run tools/make-versions.sh and commit it)"
+fi
+
+# 5. No conflict markers in any shipped file.
 grep -l '^<<<<<<< \|^>>>>>>> ' *.html *.js 2>/dev/null | while read -r f; do echo "CHECK FAILED: conflict markers in $f"; done | grep . && fail=1
 
 [ "$fail" = 0 ] && echo "release checks passed (launcher v$lv, changelog $size bytes)"
