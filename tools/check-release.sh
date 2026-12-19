@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Release guard for PeteAppLauncher. Run before every push (tools/safe-push.sh does it) and by CI.
+# Fails if the shared changelog was emptied/shrunk, or an app's version is missing from it.
+set -u
+cd "$(dirname "$0")/.."
+fail=0
+say() { echo "CHECK FAILED: $*"; fail=1; }
+
+# 1. Changelog must exist, be large, and not shrink against the last commit (history is append-only).
+cl=PeteAppsChangeLog.md
+size=$(wc -c < "$cl" 2>/dev/null || echo 0)
+[ "$size" -gt 500000 ] || say "$cl is only $size bytes (expected > 500000). Was it overwritten?"
+if git rev-parse -q --verify HEAD >/dev/null; then
+  prev=$(git show HEAD:"$cl" 2>/dev/null | wc -c)
+  # allow 1% slack; a normal release only grows it
+  [ "$size" -ge $((prev - prev / 100)) ] || say "$cl shrank from $prev to $size bytes. Re-apply your entry on a fresh copy of main."
+fi
+grep -q '^<<<<<<<\|^>>>>>>>' "$cl" && say "$cl contains merge conflict markers"
+
+# 2. Every app's APP_VERSION must appear in the changelog.
+for f in *.html; do
+  v=$(grep -o "APP_VERSION *= *'[0-9.]*'" "$f" | head -1 | grep -o "[0-9][0-9.]*")
+  [ -z "$v" ] && continue
+  grep -q "v$v" "$cl" || say "$f is v$v but v$v is not in $cl"
+done
+
+# 3. Launcher version in the page must be in the changelog.
+lv=$(grep -o "const LAUNCHER_VERSION = 'v[0-9.]*'" index.html | grep -o "[0-9][0-9.]*")
+grep -q "v$lv" "$cl" || say "index.html is v$lv but v$lv is not in $cl"
+
+# 4. No conflict markers in any shipped file.
+grep -l '^<<<<<<< \|^>>>>>>> ' *.html *.js 2>/dev/null | while read -r f; do echo "CHECK FAILED: conflict markers in $f"; done | grep . && fail=1
+
+[ "$fail" = 0 ] && echo "release checks passed (launcher v$lv, changelog $size bytes)"
+exit $fail
