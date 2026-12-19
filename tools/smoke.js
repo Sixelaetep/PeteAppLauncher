@@ -2,7 +2,7 @@
 // Run: node tools/smoke.js   (needs playwright; CI installs it)
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));   // node tools/smoke.js [dir]  (dir = repo root or a built dist/)
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png' };
 const server = http.createServer((q, r) => {
   const f = path.join(root, decodeURIComponent(q.url.split('?')[0]));
