@@ -10,7 +10,7 @@
 // Apply any explicit global theme preference before first paint. v4.3
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Gigs &amp; Trips v7.171</title>
+<title>Gigs &amp; Trips v7.172</title>
 <style>
 /* ── Reset & tokens ─────────────────────────────────────────────── */
 *{margin:0;padding:0;box-sizing:border-box}
@@ -876,7 +876,7 @@ textarea.fi{resize:vertical;min-height:72px;font-size:16px}
 <!-- ── Header ───────────────────────────────────────────────────── -->
 <div class="hdr" id="appHdr">
   <div class="hdr-title">
-    <h1 id="hdrTitle">Gigs &amp; Trips <span class="ver">v7.171</span></h1>
+    <h1 id="hdrTitle">Gigs &amp; Trips <span class="ver">v7.172</span></h1>
     <button class="gcal-chip state-busy" id="gatGcalBtn" onclick="gcalChipClick()" type="button" aria-label="Google Calendar" title="Google Calendar"><span class="gcal-ic" aria-hidden="true">📅</span><span class="gcal-badge" id="gatGcalBadge" aria-hidden="true">…</span></button>
     <button class="sync-chip state-local" id="gatSyncBadge" onclick="handleSyncChipClick()" title="Sync status / Backup &amp; Sync"><span class="sync-chip-dot" id="gatSyncDot"></span><span id="gatSyncText">Local</span></button>
   </div>
@@ -943,10 +943,11 @@ textarea.fi{resize:vertical;min-height:72px;font-size:16px}
 <!-- v7.122 (R39 / SB-2): this app's own parts of the shared Sync & Backup sheet; filled by showDataManager() and moved into the sheet at start-up -->
 <div id="gatDataTop" style="display:none"></div><div id="gatDataAfterSync" style="display:none"></div><div id="gatDataAfterBackup" style="display:none"></div><div id="gatDataBottom" style="display:none"></div>
 
-<script src="pal-shared.js?v=7.171"></script>
+<script src="pal-shared.js?v=7.172"></script>
 <script>
 /* v7.152 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='7.171';
+var PAL_APP_VERSION='7.172';
+/* v7.172 (AUTH-5): new Remember category (🔖, an Appointment-class all-day reminder) and two bridge actions, addReminder and bookGigs, so Reading Tracker can put a book's release day here (via the launcher relay). One event per book (bookKey). Remember is self-completing like Appointment. No existing data changed. */
 /* v7.171 (PERF-002): version and library tag only, so the app loads pal-shared 1.15.0 (changed-rows pull). No data, storage or app logic change. */
 /* v7.170 (LOOK-PAPER): typewriter, sharp edges, ruled paper. No data, storage or sync change. */
 /* v7.169 (LOOK-GIG): ticket notches on event cards. No data, storage or sync change. */
@@ -1013,6 +1014,7 @@ const GIG_TYPES = [
   {key:'appointment',  cls:'appointment', icon:'📅', label:'Appointment', color:'#0369a1', bg:'#f0f9ff'},
   {key:'pets',         cls:'standard', icon:'🐶', label:'Pets',        color:'#92400e', bg:'#fef9f0'},
   {key:'food',         cls:'appointment', icon:'🍽️', label:'Food',        color:'#b45309', bg:'#fffbeb'},
+  {key:'remember',     cls:'appointment', icon:'🔖', label:'Remember',   color:'#0f766e', bg:'#f0fdfa'},
   {key:'other',        cls:'standard', icon:'📌', label:'Other',       color:'#6b7280', bg:'#f3f4f6'},
 ];
 
@@ -4552,7 +4554,40 @@ function gigsForConcerts(msg){
   try{ const evs=getData().events||[]; ids.forEach(id=>{ const g=evs.find(e=>e&&!e._deleted&&e.type==='gig'&&e.musicConcertId===id); if(g) out[id]=g.id; }); }catch(e){}
   return out;
 }
-window.PalBridge && PalBridge.listen('GIG', { addGig: addGigFromMusic, gigsFor: gigsForConcerts }, { app: PAL_APP_VERSION });
+// v7.172 (AUTH-5): Reading Tracker asks (through the launcher) for a Remember reminder on a book's release day. One all-day Remember event per
+// book (bookKey stops a second tap, or a second device, making a duplicate). answers { gigId, existing }; bookKey -> gigId lookup is bookGigs.
+function addReminderFromReading(msg){
+  const r=msg||{}; const clip=(v,n)=>String(v==null?'':v).trim().slice(0,n);
+  if(!/^bk_[A-Za-z0-9_-]{1,80}$/.test(String(r.key||'')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(r.date||'')) || !clip(r.title,140)) return Promise.reject(new Error('Not a valid reminder'));
+  return new Promise((resolve,reject)=>{
+    let tries=0;
+    (function go(){
+      if(!window._gatInited){ if(++tries<60) return setTimeout(go,250); return reject(new Error('NOT_READY')); }
+      try{
+        const d=getData();
+        const dup=d.events.find(e=>e&&!e._deleted&&e.type==='gig'&&e.bookKey===r.key);
+        if(dup) return resolve({gigId:dup.id, existing:true});
+        const now=new Date().toISOString();
+        const g={ id:uid('gat'), type:'gig', gigType:'remember', createdAt:now, done:false, missed:false, addedBy:_currentUserKey,
+                  name:clip(r.title,140), date:r.date, time:'', venue:'', ticketUrl:'', ticketPrice:0, ticketNote:'', tripId:null,
+                  notes:clip((r.author?'By '+clip(r.author,100)+'. ':'')+(r.approx?'Release date approximate. ':'')+'Added from Reading Tracker.',300),
+                  bookKey:r.key, updatedAt:now };
+        d.events.push(g);
+        saveData(d);
+        pushEvent(g);
+        try{ gcalSyncGig(g,true); }catch(_){}
+        try{ render(); }catch(_){}
+        resolve({gigId:g.id, existing:false});
+      }catch(err){ reject(err); }
+    })();
+  });
+}
+function bookGigs(msg){
+  const keys=Array.isArray(msg&&msg.keys)?msg.keys.slice(0,300).map(String):[]; const out={};
+  try{ const evs=getData().events||[]; keys.forEach(k=>{ const g=evs.find(e=>e&&!e._deleted&&e.type==='gig'&&e.bookKey===k); if(g) out[k]=g.id; }); }catch(e){}
+  return out;
+}
+window.PalBridge && PalBridge.listen('GIG', { addGig: addGigFromMusic, gigsFor: gigsForConcerts, addReminder: addReminderFromReading, bookGigs: bookGigs }, { app: PAL_APP_VERSION });
 
 // v7.110 (GIG-092): the launcher asks us to open a specific record (from Needs Attention / Upcoming). Waits for the app to finish
 // starting (the launcher's message can arrive just before unlock); unknown views are ignored.
@@ -11630,7 +11665,7 @@ function checkCompletionPrompt(){
 
   // Gigs: date is yesterday or earlier, not done, not missed.
   // Exclude self-completing types (appointment, gym, pets) — no done/missed concept.
-  const _selfComplete=new Set(['appointment','gym','pets']);
+  const _selfComplete=new Set(['appointment','gym','pets','remember']);
   const pendingGigs=all.filter(ev=>
     ev.type==='gig' && !ev.recurrence &&
     ev.date && ev.date<todayStr &&

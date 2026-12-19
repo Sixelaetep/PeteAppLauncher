@@ -14,7 +14,7 @@
 // Apply any explicit global theme preference before first paint. v2.4
 (function(){try{if(localStorage.getItem('pal_theme')==='light')document.documentElement.setAttribute('data-theme','light');}catch(e){}})();
 </script>
-<title>Reading Tracker v3.126</title>
+<title>Reading Tracker v3.127</title>
 <style>
   :root {
     --bg:       #0E0D12;
@@ -1406,7 +1406,7 @@ body.xmas .bk-plank, body.xmas .sp-plank { background: repeating-linear-gradient
 <!-- ── Sticky top bar ── -->
 <div class="rt-topbar">
   <div class="rt-topbar-row">
-    <div class="rt-logo">Reading Tracker <span>v3.126</span></div>
+    <div class="rt-logo">Reading Tracker <span>v3.127</span></div>
     <div class="rt-topbar-right">
       <button class="sync-chip state-local" id="rtSyncBadge" onclick="openRtDataModal()" title="Sync status / Backup &amp; data"><span class="sync-chip-dot" id="rtSyncDot"></span><span id="rtSyncText">Local</span></button>
     </div>
@@ -2153,6 +2153,7 @@ body.xmas .bk-plank, body.xmas .sp-plank { background: repeating-linear-gradient
         oninput="onWlSearchInput(this.value)">
       <button id="wlSearchClear" class="wl-search-clear" onclick="clearWlSearch()" style="display:none" title="Clear search">×</button>
     </div>
+    <div id="wlAuthorHits" style="display:none;margin:-4px 0 10px"></div>
     <!-- v3.41 (MR-026): tag filter bar moved to directly under the search
          box (was below the sort dropdown) and now always visible in
          every sort mode, including Group by tag — see renderWlTagFilterBar
@@ -2285,10 +2286,11 @@ body.xmas .bk-plank, body.xmas .sp-plank { background: repeating-linear-gradient
      getDateRange, getPeriodLabel) gave the PREVIOUS day for the whole of British Summer Time, because toISOString() converts to UTC. They now
      use localISODate() (PalShared.localISO from pal-shared.js 1.0.0, with an identical inline fallback). The pal-shared.js tag is moved from
      ?v=3.89 to ?v=3.100 so this file loads the 1.0.0 copy. -->
-<script src="pal-shared.js?v=3.126"></script>
+<script src="pal-shared.js?v=3.127"></script>
 <script>
 /* v3.113 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='3.126';
+var PAL_APP_VERSION='3.127';
+/* v3.127 (AUTH-4): 'All books by …' while searching the Book List and in Find an author (opens the author's page without following); 'Remember in Gigs & Trips' on upcoming books (and an optional Add Interested books switch, off by default) via the launcher relay. New optional field gig on the book flag (bkflag_ rows, ignored by older builds). No existing field or storage key changed. */
 /* v3.126 (PERF-002): version and library tag only, so the app loads pal-shared 1.15.0 (changed-rows pull). No data, storage or app logic change. */
 /* v3.125 (LOOK-PAPER): typewriter, sharp edges, ruled paper. No data, storage or sync change. */
 /* v3.124 (CONTRACT-07): library tag only, so the page loads pal-shared.js 1.13.0 (PalLog, the shared error log). No change to this app's data, storage, sync, backup or screens. */
@@ -7962,6 +7964,36 @@ function clearWlSearch() {
   if (clearBtn) clearBtn.style.display = "none";
   renderWishlistView();
 }
+// v3.127 (AUTH-4): search forgives slight spelling mistakes. Exact (substring) matching still comes first; only if that fails is each word of the search
+// compared with the words of the title, author and series, allowing 1 slip in a word of 3 to 7 letters (3-letter words must keep their first letter) and 2 in a longer one (a letter missing, extra, wrong or swapped), or a slip in the start of a longer word.
+function wlNorm(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(); }
+function wlEdit(a, b, max) {   // Damerau-Levenshtein distance, stops early above max
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let p2 = null, p1 = []; for (let j = 0; j <= b.length; j++) p1[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min(p1[j] + 1, cur[j - 1] + 1, p1[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+      cur[j] = v; if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return max + 1;
+    p2 = p1; p1 = cur;
+  }
+  return p1[b.length];
+}
+function wlFuzzyWord(qw, words) {
+  if (qw.length < 3) return words.some(w => w.startsWith(qw));
+  if (qw.length === 3) return words.some(w => w.startsWith(qw) || (w[0] === qw[0] && (wlEdit(qw, w, 1) <= 1 || (w.length > 3 && wlEdit(qw, w.slice(0, 4), 1) <= 1))));
+  const max = qw.length >= 8 ? 2 : 1;
+  return words.some(w => w.includes(qw) || wlEdit(qw, w, max) <= max || (w.length > qw.length && wlEdit(qw, w.slice(0, qw.length), max) <= max));
+}
+function wlFuzzyText(q, text) {
+  const qn = wlNorm(q); if (!qn) return false;
+  const tn = wlNorm(text); if (tn.includes(qn)) return true;
+  const words = tn.split(" ").filter(Boolean);
+  return qn.split(" ").every(qw => wlFuzzyWord(qw, words));
+}
 function wlMatchesSearch(w) {
   if (!_wlSearchQuery) return true;
   const q = _wlSearchQuery;
@@ -7969,7 +8001,7 @@ function wlMatchesSearch(w) {
   if ((w.author||"").toLowerCase().includes(q)) return true;
   if ((w.series||"").toLowerCase().includes(q)) return true;   // v3.92 (MR-077)
   if ((w.tags||[]).some(tag => tag.toLowerCase().includes(q))) return true;
-  return false;
+  return wlFuzzyText(q, (w.title||"") + " " + (w.author||"") + " " + (w.series||""));   // v3.127: spelling slips
 }
 
 // v3.23 (MR-014): tag filter bar now lives in its own container
@@ -8019,7 +8051,26 @@ function renderWlTagFilterBar() {
   container.innerHTML = html;
 }
 
+// v3.127 (AUTH-4): while searching the Book List, authors that match (by name, or as the author of a matching book) are offered as "All books by ..." which opens that author's page
+function renderWlAuthorHits() {
+  const box = document.getElementById("wlAuthorHits"); if (!box) return;
+  const q = _wlSearchQuery, names = {};
+  if (q && q.length >= 2) {
+    const add = nm => { nm = String(nm || "").trim(); if (nm.length >= 3 && !names[nm.toLowerCase()]) names[nm.toLowerCase()] = nm; };
+    (appState.wishlist || []).forEach(w => {
+      const match = wlFuzzyText(q, (w.author || "")) || wlFuzzyText(q, (w.title || ""));
+      if (match) String(w.author || "").split(/\s*(?:,|&| and )\s*/).forEach(add);
+    });
+    (appState.authors || []).forEach(a => { if (a && !a._deleted && wlFuzzyText(q, a.name || "")) add(a.name); });
+  }
+  const list = Object.keys(names).slice(0, 4).map(k => names[k]);
+  if (!list.length || !window.rtAu) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "";
+  box.innerHTML = list.map((n, i) => '<button type="button" class="btn btn-ghost btn-sm" style="margin:0 6px 6px 0" data-wl-au="' + i + '">✍️ All books by ' + String(n).replace(/&/g, "&amp;").replace(/</g, "&lt;") + '</button>').join("");
+  box.querySelectorAll("[data-wl-au]").forEach(b => b.addEventListener("click", () => window.rtAu.openAny(list[Number(b.getAttribute("data-wl-au"))])));
+}
 function renderWishlistView() {
+  try { renderWlAuthorHits(); } catch (e) {}
   rtSeriesRefreshList();   // v3.92 (MR-077)
   document.getElementById("wlDate").textContent = ukNumeric(todayISO());
   const wlAll = appState.wishlist || [];
@@ -10732,6 +10783,7 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
     var acts = i.hidden ? '<button class="btn btn-ghost btn-sm" data-m="restore:' + id + '">Show again</button>' :
       (i.onShelf ? '<button class="btn btn-ghost btn-sm" disabled>' + (i.st === 'read' ? 'Read ✓' : 'On Bookshelf ✓') + '</button>' : '<button class="btn btn-primary btn-sm" data-m="addup:' + id + '">+ Bookshelf</button>') +
       '<button class="btn btn-ghost btn-sm' + (i.interested ? ' au-on' : '') + '" data-m="interested:' + id + '" aria-pressed="' + (i.interested ? 'true' : 'false') + '">' + (i.interested ? 'Interested ✓' : 'Interested') + '</button>' +
+      (function () { var fg = flagMap()[i.id], gid = fg && fg.gig; return gid ? '<button class="btn btn-ghost btn-sm au-on" data-m="opengig:' + id + '">In Gigs &amp; Trips ✓</button>' : '<button class="btn btn-ghost btn-sm" data-m="remember:' + id + '"' + (ui.rem && ui.rem[i.id] ? ' disabled' : '') + '>' + (ui.rem && ui.rem[i.id] ? 'Adding…' : '🔖 Remember in Gigs &amp; Trips') + '</button>'; })() +
       '<button class="btn btn-ghost btn-sm" data-m="notint:' + id + '">Not interested</button><button class="btn btn-ghost btn-sm" data-m="syn:up:' + id + '">' + (ui.ov['up:' + i.id] ? 'Hide synopsis' : 'Synopsis') + '</button>' + (inAuthor || !a ? '' : '<button class="btn btn-ghost btn-sm" data-m="stopalerts:' + E(a.id) + '">Stop alerts</button><button class="btn btn-ghost btn-sm" data-m="unfollow:' + E(a.id) + '">Unfollow</button>');
     return '<div class="au-row' + (i.hidden ? ' dim' : '') + '" id="au-' + id + '">' + dateBlock(i) + '<div class="au-rb"><div class="au-rt">' + E(b.title) + '</div><div class="au-rs">' + E(bits) + '</div><div class="au-bd">' +
       (i.isNew ? '<span class="au-badge new">New</span>' : '<span class="au-badge">Upcoming</span>') + (i.fresh ? '<span class="au-badge fresh">Just found</span>' : '') + (i.interested ? '<span class="au-badge int">' + (i.isNew ? 'Interested' : 'Alert on release day') + '</span>' : '') +
@@ -10740,7 +10792,7 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
   }
   function statusLine() {
     var f = followed().length, s = ui.busy ? 'Checking for new books…' : (cache.fetchedAt ? 'Checked ' + ago(cache.fetchedAt) + ' (Google Books and Open Library, each author every 12 hours).' : (f ? 'Not checked yet.' : ''));
-    return '<div class="au-stat"><span role="status">' + E(s) + (ui.msg ? ' ' + E(ui.msg) : '') + '</span>' + (f ? '<button type="button" class="au-lnk" data-m="check"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'Checking…' : 'Check now') + '</button>' : '') + '</div>';
+    return '<div class="au-stat"><span role="status">' + E(s) + (ui.msg ? ' ' + E(ui.msg) : '') + '</span>' + '<label class="au-sw" style="margin-left:10px"><input type="checkbox" data-auto="1"' + (autoRem() ? ' checked' : '') + '>Add Interested books to Gigs &amp; Trips</label>' + (f ? '<button type="button" class="au-lnk" data-m="check"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'Checking…' : 'Check now') + '</button>' : '') + '</div>';
   }
   function head() {
     var c = counts();
@@ -10887,7 +10939,7 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
     var out = $('aures'); if (!out) return;
     out.innerHTML = (hits.length ? hits.map(function (h, i) {
       var on = !!live().find(function (a) { return a.olKey === h.key || compact(a.name) === compact(h.name); });
-      return '<div class="au-row"><div class="au-rb"><div class="au-rt">' + E(h.name) + '</div><div class="au-rs">' + E([h.top ? 'Known for ' + h.top : '', h.works ? h.works + ' works' : '', h.born].filter(Boolean).join(' · ')) + '</div></div>' + (on ? '<button class="btn btn-ghost btn-sm" disabled>Following ✓</button>' : '<button class="btn btn-primary btn-sm" data-m="pick:' + i + '">Follow</button>') + '</div>';
+      return '<div class="au-row"><div class="au-rb"><div class="au-rt">' + E(h.name) + '</div><div class="au-rs">' + E([h.top ? 'Known for ' + h.top : '', h.works ? h.works + ' works' : '', h.born].filter(Boolean).join(' · ')) + '</div></div>' + '<button class="btn btn-ghost btn-sm" data-m="allbooks:' + i + '">All books</button>' + (on ? '<button class="btn btn-ghost btn-sm" disabled>Following ✓</button>' : '<button class="btn btn-primary btn-sm" data-m="pick:' + i + '">Follow</button>') + '</div>';
     }).join('') : '<div class="au-note">No match on Open Library.</div>') + (q ? '<div class="au-acts"><button class="btn btn-ghost btn-sm" data-m="followname:' + E(q) + '">Follow “' + E(q) + '” by name only</button></div>' : '');
   }
   function doSearch() {
@@ -10925,6 +10977,9 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
     else if (k === 'closesheet') closeSheet();
     else if (k === 'dosearch') doSearch();
     else if (k === 'pick') { var h = hits[Number(v)]; if (h) { follow(h.name, h.key); paintHits(''); } }
+    else if (k === 'allbooks') { var hh = hits[Number(v)]; if (hh) { closeSheet(); openAny(hh.name, hh.key); } }
+    else if (k === 'remember') remember(v);
+    else if (k === 'opengig') { var og = flagMap()[v]; if (og && og.gig) { try { window.parent.postMessage({ type: 'PAL_RELAY_OPEN', app: 'gigs', open: { view: 'gig', id: String(og.gig) } }, window.location.origin); } catch (e5) {} } }
     else if (k === 'followname') { follow(v); if (sheet) { closeSheet(); } }
     else if (k === 'author') { a = byId(v); if (a) { ui.open = a.id; ui.msg = ''; paint(); window.scrollTo(0, 0); loadWorks(a); } }
     else if (k === 'back') { ui.open = null; ui.tab = 'au'; ui.msg = ''; paint(); }
@@ -10933,17 +10988,37 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
     else if (k === 'wsort') { ui.wsort = v; paint(); }
     else if (k === 'addwork') { var p = v.split(':'); addWork(p[0], Number(p[1])); }
     else if (k === 'addup') addUpcoming(v);
-    else if (k === 'interested') { var f = flagMap()[v], on = !(f && f.interested), it = items().filter(function (x) { return x.id === v; })[0]; setFlag(v, { interested: on, ni: false }, on && it ? { t: it.b.title, a: it.b.author, d: it.date, ap: it.ap } : undefined); try { publish(); } catch (e2) {} }
+    else if (k === 'interested') { var f = flagMap()[v], on = !(f && f.interested), it = items().filter(function (x) { return x.id === v; })[0]; setFlag(v, { interested: on, ni: false }, on && it ? { t: it.b.title, a: it.b.author, d: it.date, ap: it.ap } : undefined); try { publish(); } catch (e2) {} if (on && it && autoRem()) remember(v); }
     else if (k === 'notint') { setFlag(v, { ni: true, interested: false }); undo('Hidden', function () { setFlag(v, { ni: false }); }); try { publish(); } catch (e2) {} }
     else if (k === 'restore') { setFlag(v, { ni: false }); try { publish(); } catch (e2) {} }
     else if (k === 'stopalerts') { a = byId(v); if (a) { a.upcoming = false; touchA(a); paint(); undo('New-book alerts for ' + a.name + ' stopped', function () { setA(v, { upcoming: true }); }); try { publish(); } catch (e2) {} } }
     else if (k === 'unfollow') { a = byId(v); if (a) { a.following = false; touchA(a); paint(); undo(a.name + ' unfollowed', function () { setA(v, { following: true }); }); try { publish(); } catch (e2) {} } }
     else if (k === 'remove') { a = byId(v); if (a) { a._deleted = true; touchA(a); ui.open = null; paint(); undo(a.name + ' removed', function () { setA(v, { _deleted: false }); }); try { publish(); } catch (e2) {} } }
   }
+  // v3.127 (AUTH-4): Remember in Gigs & Trips. The launcher relays one request to Gigs & Trips (PalBridge GIG addReminder), which makes one all-day Remember event per book
+  // and answers with its id; that id is kept on the book's flag (field gig) so the button becomes "In Gigs & Trips" and opens the event.
+  function autoRem() { try { return localStorage.getItem('rt_au_autorem') === '1'; } catch (e) { return false; } }
+  function relayGigs(action, payload) {
+    return new Promise(function (resolve, reject) {
+      var rid = 'rr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t = setTimeout(function () { window.removeEventListener('message', on); reject(new Error('TIMEOUT')); }, 70000);
+      function on(ev) { var d = ev.data; if (ev.origin !== window.location.origin || !d || d.type !== 'PAL_RELAY_RESULT' || d.reqId !== rid) return; clearTimeout(t); window.removeEventListener('message', on); if (d.ok === false) reject(new Error(d.error || 'FAILED')); else resolve(d.result); }
+      window.addEventListener('message', on);
+      try { window.parent.postMessage({ type: 'PAL_RELAY', reqId: rid, app: 'gigs', prefix: 'GIG', action: action, payload: payload || {} }, window.location.origin); } catch (e) { clearTimeout(t); reject(e); }
+    });
+  }
+  function remember(id) {
+    var it = items().filter(function (x) { return x.id === id; })[0]; if (!it) return;
+    if (window.parent === window) { ui.msg = 'Open this from the P Apps launcher to add to Gigs & Trips.'; paint(); return; }
+    ui.rem = ui.rem || {}; ui.rem[id] = 1; paint();
+    relayGigs('addReminder', { key: 'bk_' + id, title: it.b.title, author: it.b.author || '', date: it.date, approx: !!it.ap }).then(function (r) {
+      delete ui.rem[id]; setFlag(id, { gig: String(r.gigId) }, { t: it.b.title, a: it.b.author, d: it.date, ap: it.ap }); ui.msg = (r.existing ? 'Already in Gigs & Trips: ' : 'Added to Gigs & Trips: ') + it.b.title; paint();
+    }).catch(function (e) { delete ui.rem[id]; ui.msg = 'Could not add to Gigs & Trips (' + ((e && e.message) || 'error') + ').'; paint(); });
+  }
   function setA(id, patch) { var x = AU().find(function (y) { return y.id === id; }); if (!x) throw new Error('the author is gone'); Object.assign(x, patch); touchA(x); paint(); try { publish(); } catch (e) {} }
   function undo(msg, fn) { try { if (typeof rtUndoToast === 'function') { rtUndoToast(msg, fn); return; } } catch (e) {} say(msg); }
   function onChange(e) {
     var el = e.target; if (el && el.getAttribute && el.getAttribute('data-flt')) { var fk = el.getAttribute('data-flt'); if (fk === 'eds') flt.eds = Number(el.value) || 0; else flt[fk] = !!el.checked; saveFlt(); paint(); try { publish(); } catch (e3) {} if (fk !== 'cover' && fk !== 'eds') check({ force: true }); return; }
+    if (el && el.getAttribute && el.getAttribute('data-auto')) { try { localStorage.setItem('rt_au_autorem', el.checked ? '1' : '0'); } catch (e4) {} return; }
     if (!el || !el.getAttribute || !el.getAttribute('data-sw')) return;
     var a = byId(el.getAttribute('data-id')); if (!a) return; var k = el.getAttribute('data-sw');
     if (k === 'follow') { a.following = el.checked; touchA(a); if (el.checked) check({ only: [a] }); }
@@ -10972,7 +11047,15 @@ if (isIOS && !isInStandaloneMode && !localStorage.getItem("pwa-dismissed")) {
     if (window.MutationObserver) new MutationObserver(function () { document.body.classList.toggle('in-au', app.classList.contains('active')); }).observe(app, { attributes: true, attributeFilter: ['class'] });
     updateCard();
   }
-  window.rtAu = { open: open, start: start, pull: pull, restore: restore, paint: paint, updateCard: updateCard, upcomingItems: upcomingItems, check: check, follow: follow, _state: function () { return { cache: cache, ui: ui }; }, _core: { flt: function () { return flt; }, badTitle: badTitle, parseDate: parseDate, dateOk: dateOk, titleKey: titleKey, authorId: authorId, fromGB: fromGB, items: items, statusFor: statusFor, suggestions: suggestions } };
+  // v3.127 (AUTH-4): open any author's page (all their books) without following: a not-following record is made if there is none
+  function openAny(name, key) {
+    name = String(name || '').trim().replace(/\s+/g, ' '); if (!name) return null;
+    var id = authorId(name), a = AU().find(function (x) { return x.id === id || (key && x.olKey && x.olKey === key); }), now = new Date().toISOString();
+    if (a) { if (a._deleted) { a._deleted = false; a.following = false; a.upcoming = false; touchA(a); } if (key && !a.olKey) { a.olKey = key; touchA(a); } }
+    else { a = { id: id, name: name.slice(0, 120), olKey: key || '', following: false, upcoming: false, addedAt: now, updatedAt: now }; AU().push(a); touchA(a); }
+    open('au', a.id); return a;
+  }
+  window.rtAu = { openAny: openAny, open: open, start: start, pull: pull, restore: restore, paint: paint, updateCard: updateCard, upcomingItems: upcomingItems, check: check, follow: follow, _state: function () { return { cache: cache, ui: ui }; }, _core: { flt: function () { return flt; }, badTitle: badTitle, parseDate: parseDate, dateOk: dateOk, titleKey: titleKey, authorId: authorId, fromGB: fromGB, items: items, statusFor: statusFor, suggestions: suggestions } };
   window.rtAuUpcomingItems = upcomingItems;
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
