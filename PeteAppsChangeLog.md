@@ -9986,3 +9986,6 @@ Significant changes that affected the application ecosystem as a whole. Each ite
 ## Release tooling (19 Dec 2026, smoke test)
 - Added `tools/smoke.js` and a `smoke` job in `.github/workflows/release-check.yml`: loads every page from versions.json in headless Chromium and fails on any script error or a `<title>` that does not match versions.json. Tested locally on all 12 pages (pass) and with a deliberate script error injected in Work Planner (fails). Not tested: the job on GitHub. Pages behind sign-in are only checked up to their login screen.
 
+## Supabase notes (19 Dec 2026, PERF-002 prep)
+- Added `supabase/` (README, CHANGELOG, migrations 000 export, 001 preview, 002 server updated_at trigger + index, 003 rollback). No app change, no version change. 002 is not run yet; the apps do not need it until the changed-rows pull is built. Tested: files only; the SQL has not been run (no Supabase access from here).
+
