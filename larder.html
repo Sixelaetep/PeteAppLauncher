@@ -9,17 +9,18 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.01</title>
+<title>Larder v1.02</title>
 <!--
+  Larder v1.02 (LAR-003, 19 Dec 2026): brand on each stock row (one row per pack); Cooked it asks which pack when there is more than one.
   Larder v1.01 (LAR-002, 19 Dec 2026): places editable in Settings (name + type); Stock as foldable cards.
   Larder v1.00 (LARDER-001, 19 Dec 2026): household stock, emergency boxes, recipes, week / day plans, shopping list and
   "Cooked it" for Pete and Lex. Data: one shared Supabase table pal_larder (migration 004), record kinds by id prefix:
-    item_<id>     stock line: name, qty, unit, loc (cupboard|fridge|freezer|box1..box4), aisle, kind (food|water|fuel|leftover),
+    item_<id>     stock line (one per pack): name, brand, qty, unit, loc (cupboard|fridge|freezer|box1..box4), aisle, kind (food|water|fuel|leftover),
                   useBy / bestBefore (yyyy-mm-dd), keepMin (running-low level), kcal / protein per unit, recipeId + portions for leftovers
     recipe_<id>   library recipe: servings, kcal, protein (per serving), ingredients [{name, qty, unit}], storage, tags, status
     plan_<date>   one day: meals {breakfast, lunch, dinner, snack} each [{recipeId?, text, servings, kcal, protein, leftoverOf?, cooked?}],
                   gym {pete, lex}
-    shop_<id>     shopping line: name, qty, unit, aisle, why, ticked, itemId
+    shop_<id>     shopping line: name, brand, qty, unit, aisle, why, ticked, itemId
     cook_<id>     cooking log: recipeId, date, made, eaten, eaters, used [{itemId, qty, unit}], leftovers, gymLogged {pete, lex}
     settings      people, kcal per person, water per person, fuel use, targets, shelf-life defaults
   Claude (chat) reads and writes the same rows through the Supabase connector, marked by:'claude'.
@@ -161,7 +162,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.01';
+var PAL_APP_VERSION = '1.02';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -381,6 +382,9 @@ function matchStock(name, opts) {
   var part = list.filter(function (i) { var m = norm(i.name); return m.indexOf(n) >= 0 || n.indexOf(m) >= 0 || (words.length && words.every(function (w) { return m.indexOf(w) >= 0; })); });
   return part.sort(byUseBy);
 }
+/* one row per pack: the same thing from two brands is two rows. Label: "Pasta · Napolina" */
+function itemLabel(i) { return i ? i.name + (i.brand ? ' · ' + i.brand : '') : ''; }
+function packOpt(i) { var d = i.useBy || i.bestBefore; return (i.brand || 'No brand') + ' · ' + fmtQty(i.qty, i.unit) + ' · ' + locName(i.loc) + (d ? ' · ' + (i.useBy ? 'use by ' : 'best by ') + fmtD(d) : ''); }
 function byUseBy(a, b) { var x = a.useBy || a.bestBefore || '9999', y = b.useBy || b.bestBefore || '9999'; return x < y ? -1 : x > y ? 1 : 0; }
 function haveQty(name, unit) {
   var tot = 0; matchStock(name).forEach(function (i) { if (!unit || sameDim(i.unit, unit)) tot += unit ? fromBase(toBase(i.qty, i.unit).q, unit) : num(i.qty); });
@@ -719,7 +723,7 @@ VIEWS.stock = function () {
       var sub = (d ? (i.useBy ? 'Use by ' : 'Best by ') + fmtD(d) : '') + (num(i.keepMin) ? (d ? ' · ' : '') + 'keep ' + fmtQty(i.keepMin, i.unit) : '');
       var tag = i.kind === 'leftover' ? ' <span class="tag t-green">Leftovers</span>' : (n != null && n <= (settings().useSoonDays || 2) && !isBox(i.loc)) ? ' <span class="tag ' + (n < 0 ? 't-red' : 't-amber') + '">' + (n < 0 ? 'Off' : 'Use soon') + '</span>' : (n != null && isBox(i.loc) && n <= (settings().expiryWarnDays || 60)) ? ' <span class="tag t-amber">Expiring</span>' : '';
       var low = num(i.keepMin) && num(i.qty) < num(i.keepMin);
-      return '<div class="row"><div class="grow click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer;min-width:0"><b>' + esc(i.name) + '</b>' + tag + (sub ? '<div class="mut small">' + esc(sub) + '</div>' : '') + '</div>' +
+      return '<div class="row"><div class="grow click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer;min-width:0"><b>' + esc(i.name) + '</b>' + (i.brand ? ' <span class="mut small">' + esc(i.brand) + '</span>' : '') + tag + (sub ? '<div class="mut small">' + esc(sub) + '</div>' : '') + '</div>' +
         '<span style="display:flex;align-items:center;gap:4px"><button class="btn alt sm hide-desk" aria-label="One less ' + esc(i.name) + '" data-act="step" data-id="' + i.id + '" data-v="-1">−</button><b class="' + (low ? 't-amber' : '') + '" style="min-width:56px;text-align:center;white-space:nowrap">' + esc(fmtQty(i.qty, i.unit)) + '</b><button class="btn alt sm hide-desk" aria-label="One more ' + esc(i.name) + '" data-act="step" data-id="' + i.id + '" data-v="1">+</button></span></div>';
     }).join('');
   }
@@ -771,7 +775,7 @@ VIEWS.check = function () {
   var cur = list.filter(function (i) { return !c.done[i.id]; })[0];
   var done = list.filter(function (i) { return c.done[i.id]; });
   if (cur) {
-    m += '<section class="sec box"><p class="lbl">' + esc(cur.name) + '</p><p class="mut" style="margin:6px 0 8px">The app thinks: <b>' + esc(fmtQty(cur.qty, cur.unit)) + '</b>' + ((cur.useBy || cur.bestBefore) ? ' · ' + (cur.useBy ? 'use by ' : 'best by ') + fmtD(cur.useBy || cur.bestBefore) : '') + '</p>';
+    m += '<section class="sec box"><p class="lbl">' + esc(itemLabel(cur)) + '</p><p class="mut" style="margin:6px 0 8px">The app thinks: <b>' + esc(fmtQty(cur.qty, cur.unit)) + '</b>' + ((cur.useBy || cur.bestBefore) ? ' · ' + (cur.useBy ? 'use by ' : 'best by ') + fmtD(cur.useBy || cur.bestBefore) : '') + '</p>';
     m += '<div class="btns" style="margin-bottom:10px"><button class="btn grow" data-act="checkRight" data-id="' + cur.id + '">Right</button><button class="btn alt" data-act="checkFrac" data-id="' + cur.id + '" data-v="0">None</button><button class="btn alt" data-act="checkFrac" data-id="' + cur.id + '" data-v="0.5">Half</button></div>';
     m += '<div class="grid2"><div><label class="f" for="ckQty">Actual amount (' + esc(cur.unit || 'count') + ')</label><input type="number" inputmode="decimal" id="ckQty" value="' + esc(cur.qty) + '"></div><div><label class="f" for="ckDate">' + (locType(cur.loc) === 'fridge' ? 'Use by' : 'Best by') + '</label><input type="date" id="ckDate" value="' + esc(cur.useBy || cur.bestBefore || '') + '"></div></div>';
     m += '<div class="btns" style="margin-top:10px"><button class="btn grow" data-act="checkSave" data-id="' + cur.id + '">Save and next</button></div></section>';
@@ -841,7 +845,8 @@ function renderSheet() {
   if (s.type === 'item') {
     var i = s.rec;
     h = sheetHead(i.id && get(i.id) ? esc(i.name) : 'Add to stock', i.id && get(i.id) ? 'Stock item' : '');
-    h += '<label class="f" for="fName">Name</label><input type="text" id="fName" value="' + esc(i.name || '') + '">';
+    h += '<div class="grid2"><div><label class="f" for="fName">Name</label><input type="text" id="fName" value="' + esc(i.name || '') + '"></div><div><label class="f" for="fBrand">Brand</label><input type="text" id="fBrand" value="' + esc(i.brand || '') + '" placeholder="e.g. Napolina"></div></div>';
+    h += '<p class="mut small" style="margin:4px 0 0">One row per pack: the same thing from two brands is two rows, so Cooked it can ask which one you used.</p>';
     h += '<div class="grid2"><div><label class="f" for="fQty">Amount</label><input type="number" inputmode="decimal" id="fQty" value="' + esc(i.qty == null ? '' : i.qty) + '"></div><div><label class="f" for="fUnit">Unit</label><input type="text" id="fUnit" list="units" value="' + esc(i.unit || '') + '" placeholder="g, kg, ml, L, tin, each"></div></div>';
     h += '<datalist id="units"><option value="g"><option value="kg"><option value="ml"><option value="L"><option value="tin"><option value="jar"><option value="pack"><option value="each"><option value="portion"><option value="canister"></datalist>';
     h += '<div class="grid2"><div><label class="f" for="fLoc">Where</label><select id="fLoc">' + locs().map(function (l) { return opt(l.id, l.name, i.loc || firstLoc('cupboard')); }).join('') + '</select></div><div><label class="f" for="fKind">Kind</label><select id="fKind">' + KINDS.map(function (k) { return opt(k[0], k[1], i.kind || 'food'); }).join('') + '</select></div></div>';
@@ -914,7 +919,7 @@ function cookedSheet(s) {
       var scale = made / (num(r.servings) || made);
       (r.ingredients || []).forEach(function (g, gi) {
         if (g.pantry) return;
-        var need = num(g.qty) * scale, st = matchStock(g.name)[0];
+        var need = num(g.qty) * scale, st = matchStock(g.name)[0] || matchStock(g.name, { boxes: true })[0];
         s.form.used.push({ gi: gi, name: g.name, qty: round1(need), unit: g.unit || '', itemId: st ? st.id : '', on: !!st });
       });
     }
@@ -933,7 +938,7 @@ function cookedSheet(s) {
     f.used.forEach(function (u, k) {
       var it = u.itemId && get(u.itemId);
       var after = it ? fmtQty(Math.max(0, num(it.qty) - (sameDim(u.unit, it.unit) ? fromBase(toBase(u.qty, u.unit).q, it.unit) : num(u.qty))), it.unit) : '';
-      h += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (u.on ? ' on' : '') + '" role="checkbox" aria-checked="' + u.on + '" aria-label="Take ' + esc(u.name) + ' from stock" data-act="ckUse" data-k="' + k + '"' + (it ? '' : ' disabled') + '>' + (u.on ? TICK_SVG : '') + '</button><span>' + esc(u.name) + '<div class="mut small">' + (it ? esc(fmtQty(it.qty, it.unit)) + ' → ' + esc(after) : 'not in stock') + '</div></span></span><span style="display:flex;gap:4px;align-items:center"><input type="number" inputmode="decimal" aria-label="Amount of ' + esc(u.name) + '" data-ck="' + k + '" value="' + esc(u.qty) + '" style="width:76px;min-height:36px"><span class="small">' + esc(u.unit) + '</span></span></div>';
+      h += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (u.on ? ' on' : '') + '" role="checkbox" aria-checked="' + u.on + '" aria-label="Take ' + esc(u.name) + ' from stock" data-act="ckUse" data-k="' + k + '"' + (it ? '' : ' disabled') + '>' + (u.on ? TICK_SVG : '') + '</button><span>' + esc(u.name) + '<div class="mut small">' + (it ? esc(fmtQty(it.qty, it.unit)) + ' → ' + esc(after) : 'not in stock') + '</div>' + packPick(u, k) + '</span></span><span style="display:flex;gap:4px;align-items:center"><input type="number" inputmode="decimal" aria-label="Amount of ' + esc(u.name) + '" data-ck="' + k + '" value="' + esc(u.qty) + '" style="width:76px;min-height:36px"><span class="small">' + esc(u.unit) + '</span></span></div>';
     });
   }
   var kc = r ? num(r.kcal) : num(x.kcal), pr = r ? num(r.protein) : num(x.protein);
@@ -944,6 +949,11 @@ function cookedSheet(s) {
   h += '<p class="mut small" style="text-align:center">Or tell Claude in chat, e.g. "we had the ' + esc(recipeName(x).toLowerCase()) + ', 2 left for lunch".</p>';
   return h;
 }
+function packPick(u, k) {   // more than one pack of this ingredient (two brands, or kitchen and a box): ask which one
+  var c = matchStock(u.name), bx = matchStock(u.name, { boxes: true }).filter(function (i) { return isBox(i.loc); });
+  c = c.concat(bx); if (c.length < 2) return '';
+  return '<select data-ckfrom="' + k + '" aria-label="Which pack of ' + esc(u.name) + '" style="margin-top:4px;min-height:34px;font-size:13px;max-width:100%">' + c.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === u.itemId ? ' selected' : '') + '>' + esc(packOpt(i)) + '</option>'; }).join('') + '</select>';
+}
 function leftoverItemFor(recipeId) { return all('item').filter(function (i) { return i.kind === 'leftover' && i.recipeId === recipeId && num(i.qty) > 0; }).sort(byUseBy)[0] || null; }
 function readCookedForm() {
   var f = ui.sheet.form;
@@ -951,6 +961,7 @@ function readCookedForm() {
   if (document.getElementById('ckEaten')) f.eaten = num(val('ckEaten'));
   if (document.getElementById('ckFreeze')) f.freeze = num(val('ckFreeze'));
   document.querySelectorAll('[data-ck]').forEach(function (e) { var u = f.used[+e.getAttribute('data-ck')]; if (u) u.qty = num(e.value); });
+  document.querySelectorAll('[data-ckfrom]').forEach(function (e) { var u = f.used[+e.getAttribute('data-ckfrom')]; if (u) u.itemId = e.value; });
 }
 function takeFrom(item, qty, unit) {
   var it = clone(item), q = sameDim(unit, it.unit) ? fromBase(toBase(qty, unit).q, it.unit) : num(qty);
@@ -971,7 +982,7 @@ function confirmCooked() {
     if (fz && st.freezes !== false) put({ id: uidK('item'), name: r.name, qty: fz, unit: 'portion', loc: firstLoc('freezer'), kind: 'leftover', recipeId: r.id, useBy: addDays(s.date, 30 * (st.freezerMonths || 3)), kcalPerUnit: num(r.kcal), proteinPerUnit: num(r.protein), madeOn: s.date, frozenOn: s.date });
   }
   var eaters = ['pete', 'lex'].filter(function (w) { return f.eaters[w]; });
-  put({ id: uidK('cook'), date: s.date, meal: s.meal || 'dinner', recipeId: x.recipeId || x.leftoverOf || '', name: recipeName(x) + (x.leftoverOf ? ' (leftovers)' : ''), made: r ? f.made : 0, eaten: f.eaten, leftovers: left, eaters: eaters, kcal: r ? num(r.kcal) : num(x.kcal), protein: r ? num(r.protein) : num(x.protein), used: f.used.filter(function (u) { return u.on && u.itemId; }).map(function (u) { return { itemId: u.itemId, name: u.name, qty: u.qty, unit: u.unit }; }), gymLogged: {} });
+  put({ id: uidK('cook'), date: s.date, meal: s.meal || 'dinner', recipeId: x.recipeId || x.leftoverOf || '', name: recipeName(x) + (x.leftoverOf ? ' (leftovers)' : ''), made: r ? f.made : 0, eaten: f.eaten, leftovers: left, eaters: eaters, kcal: r ? num(r.kcal) : num(x.kcal), protein: r ? num(r.protein) : num(x.protein), used: f.used.filter(function (u) { return u.on && u.itemId; }).map(function (u) { var it = get(u.itemId); return { itemId: u.itemId, name: u.name, brand: it && it.brand || '', loc: it && it.loc || '', qty: u.qty, unit: u.unit }; }), gymLogged: {} });
   if (!s.free && p.meals[s.meal] && p.meals[s.meal][s.i]) { p.meals[s.meal][s.i].cooked = true; put(p); }
   if (r) { var rr = clone(r); rr.lastCooked = s.date; rr.timesCooked = (num(rr.timesCooked) || 0) + 1; put(rr); }
   closeSheet(); render(); try { logMealsToGym(); } catch (e) {} publishCard();
@@ -1005,7 +1016,7 @@ ACT.locDel = function (e, v) { locReadForm(); var L = ui.sheet.locs, k = +v; if 
 ACT.editItem = function (e, v, el) { var i = get(el.getAttribute('data-id')); if (i) openSheet({ type: 'item', rec: clone(i) }); };
 ACT.saveItem = function () {
   var i = clone(ui.sheet.rec), name = val('fName').trim(); if (!name) { toast('Give it a name'); return; }
-  i.id = i.id || uidK('item'); i.name = name; i.qty = num(val('fQty')); i.unit = val('fUnit').trim(); i.loc = val('fLoc'); i.kind = val('fKind');
+  i.id = i.id || uidK('item'); i.name = name; i.brand = (val('fBrand') || '').trim(); i.qty = num(val('fQty')); i.unit = val('fUnit').trim(); i.loc = val('fLoc'); i.kind = val('fKind');
   i.useBy = val('fUse'); i.bestBefore = val('fBest'); i.keepMin = val('fKeep') === '' ? '' : num(val('fKeep')); i.aisle = val('fAisle');
   i.kcalPerUnit = val('fKcal') === '' ? '' : num(val('fKcal')); i.proteinPerUnit = val('fProt') === '' ? '' : num(val('fProt')); i.note = val('fNote').trim();
   if (i.kind === 'water' && !i.unit) i.unit = 'L';
@@ -1083,13 +1094,14 @@ ACT.buyTicked = function () {
   var t = all('shop').filter(function (x) { return x.ticked; }); if (!t.length) return;
   var set = settings(), n = 0;
   t.forEach(function (x) {
-    var target = (x.itemId && get(x.itemId)) || (x.forBox ? itemsAt(x.forBox).filter(function (i) { return norm(i.name) === norm(x.name); })[0] : null) || matchStock(x.name).filter(function (i) { return sameDim(i.unit, x.unit); })[0];
+    var target = (x.itemId && get(x.itemId)) || (x.forBox ? itemsAt(x.forBox).filter(function (i) { return norm(i.name) === norm(x.name); })[0] : null) || matchStock(x.name).filter(function (i) { return sameDim(i.unit, x.unit) && (i.brand || '') === (x.brand || ''); })[0];
     var fresh = /Fruit|Meat|Dairy|Bakery/.test(x.aisle || '');
     if (target && !fresh) {
       var it = clone(target); it.qty = round1(num(it.qty) + (sameDim(x.unit, it.unit) ? fromBase(toBase(x.qty, x.unit).q, it.unit) : num(x.qty))); put(it);
     } else {
       var loc = x.forBox || firstLoc(/Meat|Dairy|Fruit/.test(x.aisle || '') ? 'fridge' : /Frozen/.test(x.aisle || '') ? 'freezer' : 'cupboard');
       var days = shelfDays(x.name, x.aisle), rec = { id: uidK('item'), name: x.name, qty: num(x.qty), unit: x.unit, loc: loc, kind: x.aisle === 'Drinks & water' && /water/i.test(x.name) ? 'water' : 'food', aisle: x.aisle, boughtOn: todayStr() };
+      if (x.brand) rec.brand = x.brand;
       if (target) { rec.keepMin = target.keepMin; rec.kcalPerUnit = target.kcalPerUnit; rec.proteinPerUnit = target.proteinPerUnit; }
       if (days && !x.forBox) rec.useBy = addDays(todayStr(), days);
       put(rec);
@@ -1151,6 +1163,7 @@ document.addEventListener('input', function (e) {
   if (id === 'recipeQ') { ui.recipeQ = e.target.value; var p2 = e.target.selectionStart; render(); var n2 = document.getElementById('recipeQ'); if (n2) { n2.focus(); try { n2.setSelectionRange(p2, p2); } catch (x) {} } }
   if (id === 'amQ') { ui.sheet.q = e.target.value; var p3 = e.target.selectionStart; renderSheet(); var n3 = document.getElementById('amQ'); if (n3) { n3.focus(); try { n3.setSelectionRange(p3, p3); } catch (x) {} } }
 });
+document.addEventListener('change', function (e) { if (e.target.hasAttribute && e.target.hasAttribute('data-ckfrom') && ui.sheet && ui.sheet.form) { readCookedForm(); renderSheet(); } });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ui.sheet) { closeSheet(); render(); } });
 window.addEventListener('message', function (e) {
   if (e.origin !== window.location.origin || !e.data) return;
