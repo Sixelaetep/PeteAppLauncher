@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.26</title>
+<title>Larder v1.27</title>
 <!--
+  Larder v1.27 (LAR-036, 20 Dec 2026): prices. price_<name> records (price for qty unit, shop, date, src receipt|manual|web, hist). Shopping rows show ~£ and the header the estimate (unpriced counted); a price can be typed in the shop item sheet; recipes show cost and cost each with a pantry cost per serving (Settings, default 0.30); the week plan shows what cooking costs.
   Larder v1.26 also (LAR-035): a booked trip meal opens Gigs & Trips on that trip day (needs launcher v12.94, Gigs & Trips v7.177).
   Larder v1.26 (LAR-034, 20 Dec 2026): stock matching fixed from the Not the same reports: whole words only (Sage vs sausages, Apple vs pineapple, Bread vs breaded), fresh herbs never match the dried jar, one-word asks (butter, cream, apple) never match a stock name with a product-changing modifier (peanut butter), product words (stock pot, soup, beans, vinegar...) block a looser match.
   Larder v1.25 (LAR-033, 20 Dec 2026): leftovers, eating out and takeaway say Eaten, not Cooked it (Today's Tonight card, day list, and the log sheet, which no longer takes stock off for them or asks which pack).
@@ -191,7 +192,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.26';
+var PAL_APP_VERSION = '1.27';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -493,6 +494,40 @@ function haveInfoSheet(s) {
   ms.forEach(function (i) { h += '<div class="row"><div class="grow"><b>' + esc(itemLabel(i)) + '</b> <span class="mut small">' + esc(fmtItemQty(i)) + ' \u00b7 ' + LOC_NAME[i.loc] + '</span><div class="mut small">Matched because ' + esc(matchHow(x.name, i)) + '</div></div><span class="btns"><button class="btn alt sm" data-act="haveEdit" data-id="' + i.id + '">Open</button><button class="btn sm" data-act="haveUnlink" data-id="' + x.id + '" data-item="' + i.id + '">Not the same</button></span></div>'; });
   h += '<label class="f" for="hvNote" style="margin-top:12px">Why is it wrong? (Claude reads this and fixes the matching)</label><textarea id="hvNote" rows="2" placeholder="e.g. tinned tomatoes are not fresh tomatoes"></textarea>';
   return h;
+}
+/* ── v1.27 (LAR-036): prices. One price_<name> record per product name: what Pete pays for a reference amount (price for qty unit), the shop and date,
+   where it came from (receipt, manual or web estimate) and the last few prices. Receipts are read by Claude in chat and written here; a price can also be typed on a shopping row. ── */
+function priceId(name) { return 'price_' + norm(name).replace(/ /g, '-'); }
+function pdim(u) { var b = unitBase(u || '')[0]; return b === 'g' || b === 'ml' ? b : 'count'; }
+function priceFor(name) {
+  var r = get(priceId(name)); if (r) return r;
+  var ms = matchStock(name); for (var k = 0; k < ms.length; k++) { r = get(priceId(ms[k].name)); if (r) return r; }
+  return null;
+}
+function lineCost(name, qty, unit) {   /* £ for qty unit of name, or null when there is no usable price */
+  var r = priceFor(name); if (!r || !num(r.qty) || !num(r.price)) return null;
+  var d = pdim(unit), rd = pdim(r.unit); if (d !== rd) return null;
+  var a = d === 'count' ? num(qty) || 1 : toBase(qty, unit).q, b = d === 'count' ? num(r.qty) : toBase(r.qty, r.unit).q;
+  return b ? num(r.price) * a / b : null;
+}
+function fmtGBP(v) { return '\u00a3' + (Math.round(v * 100) / 100).toFixed(2); }
+function pantryPerServing() { var v = settings().pantryPerServing; return v == null || v === '' ? 0.3 : num(v); }
+function savePrice(name, price, qty, unit, shop, src) {
+  if (!name || !(num(price) > 0) || !(num(qty) > 0)) return;
+  var old = get(priceId(name)), hist = (old && old.hist || []).slice(-4); if (old) hist.push({ price: old.price, qty: old.qty, unit: old.unit, shop: old.shop || '', at: old.at });
+  put({ id: priceId(name), name: name, price: round2(price), qty: num(qty), unit: unit || '', shop: shop || '', at: todayStr(), src: src || 'manual', hist: hist });
+}
+function round2(v) { return Math.round(num(v) * 100) / 100; }
+function shopEstimate(rows) {   /* rows = unticked shopping rows */
+  var tot = 0, un = 0, byShop = {};
+  rows.forEach(function (x) { var c = lineCost(x.name, x.qty, x.unit); if (c == null) { un++; return; } tot += c; var k = x.shop || 'Any shop'; byShop[k] = (byShop[k] || 0) + c; });
+  return { total: tot, unpriced: un, byShop: byShop };
+}
+function recipeCost(r, make) {
+  var scale = (num(make) || num(r.servings) || 1) / (num(r.servings) || 1), tot = 0, un = 0, n = 0, serv = num(make) || num(r.servings) || 1;
+  (r.ingredients || []).forEach(function (g) { if (g.optional || g.pantry || !g.name) return; n++; var c = lineCost(g.name, num(g.qty) * scale, g.unit); if (c == null) un++; else tot += c; });
+  var pan = pantryPerServing() * serv;
+  return { items: tot, pantry: pan, total: tot + pan, perServ: (tot + pan) / serv, unpriced: un, n: n };
 }
 function haveText(name, unit) {
   var m = matchStock(name); if (!m.length) return '';
@@ -1006,7 +1041,7 @@ VIEWS.plan = function () {
       var tcell = function (who) { var tg = targetFor(who, p); if (!tot.kcal) return '<span class="mut">—</span>'; var c = Math.abs(tot.kcal - tg.kcal) <= 150 ? 't-green' : 't-amber'; return '<span class="' + c + '">' + fmtN(tot.kcal) + '</span><div class="mut small">' + Math.round(tot.protein) + ' g' + (tg.gym ? ' · gym' : '') + '</div>'; };
       rows += '<tr class="click' + (date === ui.selDate ? ' sel' : '') + '" data-act="selDay" data-date="' + date + '"><td style="white-space:nowrap"><b>' + WD[parseD(date).getDay()] + ' ' + parseD(date).getDate() + '</b>' + (date === todayStr() ? '<div class="tag t-acc">Today</div>' : '') + '</td><td>' + cell('breakfast') + '</td><td>' + cell('lunch') + '</td><td><b>' + cell('dinner') + '</b></td><td>' + cell('snack') + '</td><td class="num">' + tcell('pete') + '</td><td class="num">' + tcell('lex') + '</td></tr>';
     }
-    m += rows + '</tbody></table>' + weekSummary(ws);
+    m += rows + '</tbody></table>' + weekSummary(ws) + weekCost(ws);
   } else {
     for (var d2 = 0; d2 < 7; d2++) {
       var date2 = addDays(ws, d2), p2 = planFor(date2), tot2 = mealTotals(p2);
@@ -1014,10 +1049,15 @@ VIEWS.plan = function () {
       MEALS.forEach(function (mm) { (p2.meals[mm[0]] || []).forEach(function (x, xi) { m += '<div class="meal click" data-act="selEntry" data-date="' + date2 + '" data-meal="' + mm[0] + '" data-i="' + xi + '"><span class="k">' + mm[1] + '</span><span>' + esc(recipeName(x)) + (x.out ? ' <span class="tag t-amber">' + (x.out === 'takeaway' ? 'Takeaway' : 'Eating out') + '</span>' : '') + (x.leftoverOf ? ' <span class="tag t-green">Leftovers</span>' : '') + (x.cooked ? ' <span class="tag t-green">Done</span>' : '') + '</span></div>'; }); });
       m += '</div>';
     }
-    m += weekSummary(ws);
+    m += weekSummary(ws) + weekCost(ws);
   }
   return { main: m, pane: dayPane(ui.selDate) };
 };
+function weekCost(ws) {
+  var tot = 0, meals = 0, un = 0;
+  for (var d = 0; d < 7; d++) { var p = get('plan_' + addDays(ws, d)); if (!p) continue; MEALS.forEach(function (mm) { (p.meals[mm[0]] || []).forEach(function (x) { if (!x.recipeId || x.leftoverOf || x.out) return; var r = get(x.recipeId); if (!r) return; meals++; var c = recipeCost(r, x.make); tot += c.total; if (c.unpriced) un++; }); }); }
+  return meals ? '<p class="mut small" style="margin:10px 0 0">Cooking this week costs about <b>' + fmtGBP(tot) + '</b> across ' + meals + ' cooked meal' + (meals === 1 ? '' : 's') + ' (pantry included, leftovers and meals out not counted)' + (un ? ' \u00b7 ' + un + ' with unpriced ingredients' : '') + '.</p>' : '';
+}
 function weekSummary(ws) {
   var prot = {}, lunches = 0, frozen = 0;
   for (var d = 0; d < 7; d++) { var p = get('plan_' + addDays(ws, d)); if (!p) continue; (p.meals.dinner || []).forEach(function (x) { var r = x.recipeId && get(x.recipeId); if (r && !x.leftoverOf) { var k = r.mainProtein || 'Other'; prot[k] = (prot[k] || 0) + 1; } if (x.freeze) frozen += num(x.freeze); }); (p.meals.lunch || []).forEach(function (x) { if (x.leftoverOf) lunches++; }); }
@@ -1070,7 +1110,8 @@ VIEWS.shop = function () {
   var tk = s.filter(function (x) { return x.ticked; }).length, open = s.length - tk, sAllN = s.length;
   if (!ui.showTicked) s = s.filter(function (x) { return !x.ticked; });   /* v1.23: ticked items hide until Show ticked */
   var right = '<div class="btns"><button class="btn alt" data-act="addShop">+ Item</button><button class="btn" data-act="buyTicked"' + (tk ? '' : ' disabled') + '>Add ' + tk + ' ticked to stock</button></div>';
-  var m = head('Shopping', open + ' to buy' + (sf !== '*' ? ' at ' + esc(sf) + ' (incl. any shop)' : '') + ' · ' + tk + ' ticked · grouped by aisle', right);
+  var est = shopEstimate(s.filter(function (x) { return !x.ticked; }));
+  var m = head('Shopping', open + ' to buy' + (sf !== '*' ? ' at ' + esc(sf) + ' (incl. any shop)' : '') + ' · ' + tk + ' ticked · grouped by aisle' + (est.total || est.unpriced ? ' · about ' + fmtGBP(est.total) + (est.unpriced ? ' (' + est.unpriced + ' unpriced)' : '') : ''), right);
   m += '<div class="btns" style="margin:0 0 10px;gap:6px">' + (shops.length ? ['*'].concat(shops).map(function (sh) { var n = all('shop').filter(function (x) { return !x.ticked && (sh === '*' || x.shop === sh); }).length; return '<button class="chip ' + (sf === sh ? 't-acc' : 't-mut') + '" data-act="shopFilter" data-v="' + esc(sh) + '">' + (sh === '*' ? 'All' : esc(sh)) + ' ' + n + '</button>'; }).join('') : '') + '<button class="link" data-act="shopsOpen">' + (shops.length ? 'Edit shops' : 'Set up shops') + '</button></div>';
   if (tk) m += '<div class="btns" style="margin:0 0 10px"><button class="chip ' + (ui.showTicked ? 't-acc' : 't-mut') + '" aria-pressed="' + (!!ui.showTicked) + '" data-act="toggleTicked">' + (ui.showTicked ? 'Hide' : 'Show') + ' ' + tk + ' ticked</button><button class="chip t-mut" data-act="clearTicked">Clear completed</button></div>';
   if (!sAllN) m += '<p class="empty">The list is empty. Build it from this week\'s plan, or ask Claude.</p><button class="btn" data-act="buildShop">Build from this week\'s plan</button>';
@@ -1085,7 +1126,7 @@ VIEWS.shop = function () {
     col.forEach(function (a) {
       m += '<section class="sec"><p class="lbl">' + esc(a) + '</p>';
       groups[a].forEach(function (x) {
-        m += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (x.ticked ? ' on' : '') + '" role="checkbox" aria-checked="' + (x.ticked ? 'true' : 'false') + '" aria-label="' + esc(x.name) + '" data-act="tickShop" data-id="' + x.id + '">' + (x.ticked ? TICK_SVG : '') + '</button><span class="click ' + (x.ticked ? 'strike' : '') + '" data-act="editShop" data-id="' + x.id + '" style="cursor:pointer">' + esc(x.name) + (x.shop && sf === '*' ? ' <span class="tag t-mut">' + esc(x.shop) + '</span>' : '') + (x.forBox ? ' <span class="tag t-blue">' + LOC_NAME[x.forBox] + '</span>' : '') + (!x.ticked && !x.forBox && haveText(x.name, x.unit) ? ' <button class="tag t-amber" style="border:0;cursor:pointer;font:inherit" title="See which stock this matched" data-act="haveInfo" data-id="' + x.id + '">Have ' + esc(haveText(x.name, x.unit)) + '</button>' : '') + '</span></span><b class="' + (x.ticked ? 'strike' : '') + '" style="white-space:nowrap">' + esc(fmtQty(x.qty, x.unit)) + '</b><button class="btn alt sm" aria-label="Delete ' + esc(x.name) + '" title="Delete" data-act="binShop" data-id="' + x.id + '">\ud83d\uddd1</button></div>';
+        m += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (x.ticked ? ' on' : '') + '" role="checkbox" aria-checked="' + (x.ticked ? 'true' : 'false') + '" aria-label="' + esc(x.name) + '" data-act="tickShop" data-id="' + x.id + '">' + (x.ticked ? TICK_SVG : '') + '</button><span class="click ' + (x.ticked ? 'strike' : '') + '" data-act="editShop" data-id="' + x.id + '" style="cursor:pointer">' + esc(x.name) + (x.shop && sf === '*' ? ' <span class="tag t-mut">' + esc(x.shop) + '</span>' : '') + (x.forBox ? ' <span class="tag t-blue">' + LOC_NAME[x.forBox] + '</span>' : '') + (!x.ticked && !x.forBox && haveText(x.name, x.unit) ? ' <button class="tag t-amber" style="border:0;cursor:pointer;font:inherit" title="See which stock this matched" data-act="haveInfo" data-id="' + x.id + '">Have ' + esc(haveText(x.name, x.unit)) + '</button>' : '') + '</span></span><b class="' + (x.ticked ? 'strike' : '') + '" style="white-space:nowrap">' + esc(fmtQty(x.qty, x.unit)) + (lineCost(x.name, x.qty, x.unit) != null ? ' <span class="mut small">~' + fmtGBP(lineCost(x.name, x.qty, x.unit)) + '</span>' : '') + '</b><button class="btn alt sm" aria-label="Delete ' + esc(x.name) + '" title="Delete" data-act="binShop" data-id="' + x.id + '">\ud83d\uddd1</button></div>';
       });
       m += '</section>';
     });
@@ -1232,7 +1273,8 @@ function recipeDetail(r) {
   h += '<section class="sec"><p class="lbl">Ingredients</p>';
   (r.ingredients || []).forEach(function (g) { var have = matchStock(g.name).length > 0; h += '<div class="row"><span>' + esc(g.name) + (g.optional ? ' <span class="mut small">(optional)</span>' : '') + '</span><span style="display:flex;gap:8px;align-items:center"><b style="white-space:nowrap">' + esc(g.qty ? fmtQty(g.qty, g.unit) : (g.unit || '')) + '</b>' + (g.pantry ? '' : '<span class="tag ' + (have ? 't-green' : 't-acc') + '">' + (have ? 'In stock' : 'To buy') + '</span>') + '</span></div>'; });
   if (!(r.ingredients || []).length) h += '<p class="empty small">No ingredient list yet.</p>';
-  var tp = tidyPlan(r);
+  var rc = recipeCost(r), tp = tidyPlan(r);
+  if (rc.n) h += '<p class="small" style="margin:8px 0 0">Costs about <b>' + fmtGBP(rc.total) + '</b> (' + fmtGBP(rc.perServ) + ' each) including ' + fmtGBP(rc.pantry) + ' pantry' + (rc.unpriced ? ' \u00b7 <span class="t-amber">' + rc.unpriced + ' of ' + rc.n + ' ingredients unpriced</span>' : '') + '</p>';
   if (tp.length) {
     if (ui.tidyFor === r.id) h += '<div class="box" style="margin-top:8px"><b class="small">Tidy these names?</b>' + tp.map(function (c) { return '<div class="small" style="padding:2px 0"><span class="mut">' + esc(c.from) + '</span> \u2192 <b>' + esc(c.to) + '</b></div>'; }).join('') + '<div class="btns" style="margin-top:8px"><button class="btn sm" data-act="tidyApply" data-id="' + r.id + '">Apply ' + tp.length + '</button><button class="btn alt sm" data-act="tidyPreview" data-id="' + r.id + '">Cancel</button></div></div>';
     else h += '<div class="btns" style="margin-top:8px"><button class="btn alt sm" data-act="tidyPreview" data-id="' + r.id + '">Tidy ' + tp.length + ' ingredient name' + (tp.length === 1 ? '' : 's') + '</button></div>';
@@ -1284,6 +1326,8 @@ function renderSheet() {
     h += '<div class="grid2"><div><label class="f" for="sQty">Amount</label><input type="number" inputmode="decimal" id="sQty" value="' + esc(x.qty == null ? '' : x.qty) + '"></div><div><label class="f" for="sUnit">Unit</label><input type="text" id="sUnit" list="units" value="' + esc(x.unit || '') + '"></div></div>';
     h += '<datalist id="units"><option value="g"><option value="kg"><option value="ml"><option value="L"><option value="tin"><option value="pack"><option value="each"></datalist>';
     h += '<div class="grid2"><div><label class="f" for="sAisle">Aisle</label><select id="sAisle">' + AISLES.map(function (a) { return opt(a, a, x.aisle || guessAisle(x.name || '')); }).join('') + '</select></div><div><label class="f" for="sShop">Shop</label><select id="sShop">' + opt('', 'Any shop', x.shop || (x.id ? '' : (ui.shopF && ui.shopF !== '*' ? ui.shopF : ''))) + shopList().map(function (sh) { return opt(sh, sh, x.shop || (x.id ? '' : ui.shopF)); }).join('') + '</select></div></div>';
+    var ec = x.name ? lineCost(x.name, x.qty, x.unit) : null, pr = x.name && priceFor(x.name);
+    h += '<label class="f" for="sPrice">Price (\u00a3) for this amount</label><input type="number" step="0.01" inputmode="decimal" id="sPrice" value="' + esc(ec == null ? '' : round2(ec)) + '" placeholder="e.g. 1.45"><p class="mut small" style="margin:2px 0 0">' + (pr ? 'Last ' + fmtGBP(pr.price) + ' for ' + esc(fmtQty(pr.qty, pr.unit)) + (pr.shop ? ' at ' + esc(pr.shop) : '') + ' \u00b7 ' + esc(pr.src || 'manual') + ' \u00b7 ' + esc(fmtD(pr.at)) : 'No price yet. Type one, or send Claude a receipt.') + '</p>';
     h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="saveShop">Save</button>' + (x.id && get(x.id) ? '<button class="btn danger" data-act="delShop">Remove</button>' : '') + '</div>';
   } else if (s.type === 'match') {
     var cur = matchedTo(s.name), q = norm(s.q || '');
@@ -1334,6 +1378,7 @@ function renderSheet() {
     h = sheetHead('Settings', 'Larder');
     h += '<div class="grid3"><div><label class="f" for="stPeople">People</label><input type="number" id="stPeople" value="' + esc(st.people) + '"></div><div><label class="f" for="stKcal">kcal / person / day</label><input type="number" id="stKcal" value="' + esc(st.kcalPerPerson) + '"></div><div><label class="f" for="stWater">Water L / person / day</label><input type="number" step="0.5" id="stWater" value="' + esc(st.waterPerPersonL) + '"></div></div>';
     h += '<div class="grid2"><div><label class="f" for="stFuel">Fuel used per day</label><input type="number" step="0.1" id="stFuel" value="' + esc(st.fuelPerDay || '') + '" placeholder="e.g. 0.5"></div><div><label class="f" for="stFuelU">Fuel unit</label><input type="text" id="stFuelU" value="' + esc(st.fuelUnit || 'canister') + '"></div></div>';
+    h += '<label class="f" for="stPantry">Pantry cost per serving (\u00a3), for oil, salt, spices and the occasional top-ups</label><input type="number" step="0.05" id="stPantry" value="' + esc(pantryPerServing()) + '">';
     h += '<div class="grid3"><div><label class="f" for="stFridge">Leftovers fridge days</label><input type="number" id="stFridge" value="' + esc(st.fridgeDays) + '"></div><div><label class="f" for="stSoon">Use-soon warning days</label><input type="number" id="stSoon" value="' + esc(st.useSoonDays) + '"></div><div><label class="f" for="stExp">Box expiry warning days</label><input type="number" id="stExp" value="' + esc(st.expiryWarnDays) + '"></div></div>';
     ['pete', 'lex'].forEach(function (w) { var t = st.targets[w]; h += '<p class="lbl" style="margin-top:14px">' + (w === 'pete' ? 'Pete' : 'Lex') + ' targets</p><div class="grid2"><div><label class="f" for="t_' + w + '_gym">Gym day kcal</label><input type="number" id="t_' + w + '_gym" value="' + esc(t.gym) + '"></div><div><label class="f" for="t_' + w + '_rest">Rest day kcal</label><input type="number" id="t_' + w + '_rest" value="' + esc(t.rest) + '"></div></div>'; });
     if (!s.locs) s.locs = locs().filter(function (l) { return !l.orphan; }).map(function (l) { return { id: l.id, name: l.name, type: l.type }; });
@@ -1831,7 +1876,7 @@ ACT.settings = function () { openSheet({ type: 'settings' }); };
 ACT.saveSettings = function () {
   var s = clone(get('settings') || { id: 'settings' });
   s.people = num(val('stPeople')) || 2; s.kcalPerPerson = num(val('stKcal')) || 1850; s.waterPerPersonL = num(val('stWater')) || 3;
-  s.fuelPerDay = num(val('stFuel')); s.fuelUnit = val('stFuelU') || 'canister'; s.fridgeDays = num(val('stFridge')) || 3; s.useSoonDays = num(val('stSoon')) || 2; s.expiryWarnDays = num(val('stExp')) || 60;
+  s.pantryPerServing = num(val('stPantry')); s.fuelPerDay = num(val('stFuel')); s.fuelUnit = val('stFuelU') || 'canister'; s.fridgeDays = num(val('stFridge')) || 3; s.useSoonDays = num(val('stSoon')) || 2; s.expiryWarnDays = num(val('stExp')) || 60;
   s.targets = settings().targets; ['pete', 'lex'].forEach(function (w) { s.targets[w].gym = num(val('t_' + w + '_gym')) || 2000; s.targets[w].rest = num(val('t_' + w + '_rest')) || 1850; });
   locReadForm(); s.locations = ui.sheet.locs.map(function (l) { return { id: l.id, name: (l.name || '').trim() || 'Unnamed', type: l.type }; });
   ['box1', 'box2', 'box3', 'box4'].forEach(function (b) { delete s['name_' + b]; });
@@ -1936,7 +1981,7 @@ ACT.shopRm = function (e, v, el) { shopsRead(); ui.sheet.list.splice(+el.getAttr
 ACT.shopsSave = function () { shopsRead(); var st = clone(get('settings') || { id: 'settings' }), seen = {}; st.shops = ui.sheet.list.filter(function (x) { var k = norm(x); if (!x || seen[k]) return false; seen[k] = 1; return true; }); put(st); if (ui.shopF && ui.shopF !== '*' && st.shops.indexOf(ui.shopF) < 0) ui.shopF = '*'; closeSheet(); render(); publishCard(); toast('Shops saved'); };
 ACT.shopFilter = function (e, v) { ui.shopF = v; render(); };
 ACT.editShop = function (e, v, el) { var x = get(el.getAttribute('data-id')); if (x) openSheet({ type: 'shopItem', rec: clone(x) }); };
-ACT.saveShop = function () { var x = clone(ui.sheet.rec), n = val('sName').trim(); if (!n) { toast('Give it a name'); return; } x.id = x.id || uidK('shop'); x.name = n; x.qty = num(val('sQty')); x.unit = val('sUnit').trim(); x.aisle = val('sAisle'); x.shop = val('sShop') || ''; x.why = x.why || 'Added by ' + meName(); x.ticked = !!x.ticked; put(x); closeSheet(); render(); };
+ACT.saveShop = function () { var x = clone(ui.sheet.rec), n = val('sName').trim(); if (!n) { toast('Give it a name'); return; } x.id = x.id || uidK('shop'); x.name = n; x.qty = num(val('sQty')); x.unit = val('sUnit').trim(); x.aisle = val('sAisle'); x.shop = val('sShop') || ''; x.why = x.why || 'Added by ' + meName(); x.ticked = !!x.ticked; put(x); var pv = num(val('sPrice')), pe = lineCost(x.name, x.qty, x.unit); if (pv > 0 && num(x.qty) > 0 && (pe == null || Math.abs(pv - pe) > 0.005)) savePrice(x.name, pv, x.qty, x.unit, x.shop, 'manual'); closeSheet(); render(); };
 ACT.delShop = function () { del(ui.sheet.rec.id); closeSheet(); render(); };
 ACT.binShop = function (e, v, el) { var x = get(el.getAttribute('data-id')); if (!x) return; del(x.id); render(); publishCard(); toast('Removed ' + x.name + ' from the list'); };
 ACT.haveInfo = function (e, v, el) { openSheet({ type: 'haveInfo', id: el.getAttribute('data-id') }); };
