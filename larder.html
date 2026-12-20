@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.23</title>
+<title>Larder v1.24</title>
 <!--
+  Larder v1.24 (LAR-032, 20 Dec 2026): leftovers can be planned: Add meal lists meals already planned in the last 7 days to take leftovers of, and a planned meal's panel can be switched to leftovers of the earlier one (and back).
   Larder v1.23 (LAR-031, 20 Dec 2026): ticked shopping items hide; a Show / Hide N ticked toggle and a Clear completed button above the list.
   Larder v1.22 (LAR-030, 20 Dec 2026): the Have tag on a shopping row opens what it matched and why; Not the same unlinks it (settings.noMatch, honoured by matchStock) and saves an fb_ record {type wrong-match, shop, stock, how, note, status open} for Claude to review.
   Larder v1.21 (LAR-029, 20 Dec 2026): a bin button on every shopping list row.
@@ -187,7 +188,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.23';
+var PAL_APP_VERSION = '1.24';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -1014,6 +1015,11 @@ function entryPane(date, meal, i) {
   var r = x.recipeId && get(x.recipeId), how = x.out === 'takeaway' ? 'takeaway' : x.out ? 'out' : 'home', att = 'data-date="' + date + '" data-meal="' + meal + '" data-i="' + i + '"';
   var h = '<button class="link" data-act="entryBack" style="margin-bottom:8px">\u2190 ' + fmtD(date, true) + '</button>';
   if (r) h += recipeDetail(r); else h += '<h2 style="font-size:24px;margin:2px 0 6px">' + esc(recipeName(x)) + '</h2><p class="mut small">' + fmtN(x.kcal || 0) + ' kcal \u00b7 ' + Math.round(x.protein || 0) + ' g each</p>';
+  if (x.recipeId && !x.out) {
+    var src = x.leftoverOf ? [] : plannedSources(date, meal).filter(function (o) { return o.recipeId === x.recipeId; })[0];
+    if (x.leftoverOf) h += '<section class="sec box" style="margin-top:12px"><p class="lbl">Leftovers</p><p class="mut small" style="margin:6px 0">Counted as leftovers of an earlier cook, so no ingredients on the shopping list.</p><button class="btn alt sm" data-act="entryLeftover" data-v="off" ' + att + '>Cook it fresh instead</button></section>';
+    else if (src) h += '<section class="sec box" style="margin-top:12px"><p class="lbl">Leftovers</p><p class="mut small" style="margin:6px 0">This recipe is also planned on ' + src.mealName + ' ' + esc(fmtD(src.date, true)) + '.</p><button class="btn sm" data-act="entryLeftover" data-v="on" ' + att + '>Make this leftovers of that</button></section>';
+  }
   h += '<section class="sec box" style="margin-top:12px"><p class="lbl">How is it eaten?</p>';
   if (isBooked(x)) return h + '<p class="mut small">Booked in Gigs &amp; Trips, so it stays a meal out.</p></section>';
   h += '<div class="btns" style="margin:8px 0">' + [['home', 'At home'], ['out', 'Eating out'], ['takeaway', 'Takeaway']].map(function (o) { return '<button class="chip ' + (how === o[0] ? 't-acc' : 't-mut') + '" aria-pressed="' + (how === o[0]) + '" data-act="entryHow" data-v="' + o[0] + '" ' + att + '>' + o[1] + '</button>'; }).join('') + '</div>';
@@ -1470,11 +1476,25 @@ function moveSheet(s) {
 }
 
 /* add a meal to a day */
+/* v1.24 (LAR-032): meals earlier in the plan (up to 7 days back) that this one could be the leftovers of; one per recipe, nearest first */
+function plannedSources(date, meal, skipI) {
+  var out = [], seen = {};
+  for (var b = 1; b <= 7; b++) {
+    var d = addDays(date, -b), p = get('plan_' + d); if (!p) continue;
+    MEALS.slice().reverse().forEach(function (mm) { (p.meals[mm[0]] || []).forEach(function (x) {
+      if (!x.recipeId || x.leftoverOf || x.out || seen[x.recipeId] || !get(x.recipeId)) return;
+      seen[x.recipeId] = 1; out.push({ date: d, meal: mm[0], mealName: mm[1].toLowerCase(), recipeId: x.recipeId, x: x });
+    }); });
+  }
+  return out;
+}
 function addMealSheet(s) {
   var q = norm(s.q || ''), h = sheetHead('Add ' + (MEALS.filter(function (m) { return m[0] === s.meal; })[0] || ['', 'meal'])[1].toLowerCase(), fmtD(s.date, true));
   h += '<input type="search" id="amQ" aria-label="Search recipes" placeholder="Search recipes or leftovers" value="' + esc(s.q || '') + '" style="margin-bottom:10px">';
   var los = all('item').filter(function (i) { return i.kind === 'leftover' && num(i.qty) > 0 && (!q || norm(i.name).indexOf(q) >= 0); });
   if (los.length) { h += '<p class="lbl">Leftovers in stock</p>'; los.forEach(function (i) { h += '<div class="row click" data-act="pickLeftover" data-id="' + i.id + '"><span>' + esc(i.name) + ' <span class="mut small">' + esc(fmtQty(i.qty, 'portion')) + ' · ' + LOC_NAME[i.loc] + (i.useBy ? ' · use by ' + fmtD(i.useBy) : '') + '</span></span><span class="btn alt sm">Add</span></div>'; }); }
+  var ps = plannedSources(s.date, s.meal).filter(function (o) { return !q || norm(get(o.recipeId).name).indexOf(q) >= 0; });
+  if (ps.length) { h += '<p class="lbl">Leftovers of a meal already in the plan</p>'; ps.forEach(function (o) { h += '<div class="row click" data-act="pickPlanned" data-id="' + o.recipeId + '"><span>' + esc(get(o.recipeId).name) + ' <span class="mut small">from ' + o.mealName + ' ' + esc(fmtD(o.date, true)) + '</span></span><span class="tag t-green">Leftovers</span></div>'; }); }
   var rs = all('recipe').filter(function (r) { return r.kind !== 'drink' && (!q || norm(r.name).indexOf(q) >= 0); }).map(function (r) { return { r: r, c: stockCover(r) }; })
     .sort(function (a, b) { return (num(b.c.pct) - num(a.c.pct)) || ((a.r.status === 'loved' ? 0 : 1) - (b.r.status === 'loved' ? 0 : 1)) || (a.r.name < b.r.name ? -1 : 1); }).slice(0, 40);
   h += '<p class="lbl" style="margin-top:10px">Recipes · best stock match first</p>';
@@ -1873,6 +1893,12 @@ function addToPlan(date, meal, entry) { var p = clone(planFor(date)); p.meals = 
 function backToDay(date) { if (isDesk()) { closeSheet(); render(); } else { openSheet({ type: 'day', date: date }); render(); } }
 ACT.pickRecipe = function (e, v, el) { var s = ui.sheet, r = get(el.getAttribute('data-id')); if (!r) return; var make = num(r.servings) || 2; addToPlan(s.date, s.meal, { recipeId: r.id, make: make, kcal: num(r.kcal), protein: num(r.protein) }); toast(r.name + ' added'); if (missingLines(r, make).length) { openSheet({ type: 'missing', date: s.date, recipeId: r.id, make: make }); render({ keepSheet: true }); } else backToDay(s.date); };
 ACT.pickLeftover = function (e, v, el) { var s = ui.sheet, i = get(el.getAttribute('data-id')); if (!i) return; addToPlan(s.date, s.meal, { recipeId: i.recipeId || '', leftoverOf: i.recipeId || i.id, text: i.name + ' (leftovers)', kcal: num(i.kcalPerUnit), protein: num(i.proteinPerUnit) }); backToDay(s.date); };
+ACT.pickPlanned = function (e, v, el) { var s = ui.sheet, r = get(el.getAttribute('data-id')); if (!r) return; addToPlan(s.date, s.meal, { recipeId: r.id, leftoverOf: r.id, text: r.name + ' (leftovers)', kcal: num(r.kcal), protein: num(r.protein) }); toast('Leftover ' + r.name + ' added'); backToDay(s.date); };
+ACT.entryLeftover = function (e, v, el) {
+  var d = el.getAttribute('data-date'), m = el.getAttribute('data-meal'), i = num(el.getAttribute('data-i')), p = clone(planFor(d)), x = (p.meals[m] || [])[i]; if (!x || !x.recipeId) return;
+  if (v === 'on') { x.leftoverOf = x.recipeId; delete x.make; } else { delete x.leftoverOf; }
+  put(p); render(); if (ui.sheet) renderSheet(); publishCard(); toast(v === 'on' ? 'Now leftovers, off the shopping list' : 'Back to a fresh meal');
+};
 ACT.pickText = function () { var s = ui.sheet, t = val('amText').trim(); if (!t) { toast('Type what it is'); return; } addToPlan(s.date, s.meal, { text: t, kcal: num(val('amKcal')), protein: num(val('amProt')) }); backToDay(s.date); };
 ACT.addRecipeToPlan = function (e, v, el) { var d = isDesk() ? ui.selDate : todayStr(); openSheet({ type: 'addMeal', date: d, meal: 'dinner', q: (get(el.getAttribute('data-id')) || {}).name || '' }); };
 ACT.cooked = function (e, v, el) { openSheet({ type: 'cooked', date: el.getAttribute('data-date'), meal: el.getAttribute('data-meal'), i: +el.getAttribute('data-i') }); };
