@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.34</title>
+<title>Larder v1.35</title>
 <!--
+  Larder v1.35 (LAR-044, 20 Dec 2026): What to eat (replaces What can I cook): ranked breakfast, lunch and dinner options that use up what is going off, unfrozen leftovers first, recipes needing 1-2 named extras with one-tap add to list.
   Larder v1.34 (LAR-043, 20 Dec 2026): kcal and protein hidden on Today, Recipes, Stock, pick sheets and Settings; emergency days-of-cover and the intake tracker removed from view. Stored data kept. (Plan page still shows them until its redesign.)
   Larder v1.33 (LAR-042, 20 Dec 2026): prices and costs removed everywhere (shopping estimate, row prices, price field, recipe cost, week cost, pantry setting).
   Larder v1.32 (LAR-041, 20 Dec 2026): recipes carry meal types and an emergency flag; "Meals you could make" counts (breakfast, lunch, dinner, emergency) in Stock and Today; Stock has no right-hand panel and fits as many columns as the screen allows.
@@ -201,7 +202,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.34';
+var PAL_APP_VERSION = '1.35';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -991,7 +992,7 @@ var VIEWS = {};
 VIEWS.today = function () {
   var t = todayStr(), p = planFor(t), who = me(), tg = targetFor(who, p), tot = mealTotals(p);
   var hour = new Date().getHours(), greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  var m = head(greet + ', ' + meName(), '', '<button class="btn" data-act="canCook">What can I cook?</button><button class="btn alt hide-desk" data-act="startCheck">Stock check</button>');
+  var m = head(greet + ', ' + meName(), '', '<button class="btn" data-act="canCook">What to eat</button><button class="btn alt hide-desk" data-act="startCheck">Stock check</button>');
   // tonight
   var din = (p.meals.dinner || [])[0];
   m += '<div class="cols c2d"><div>' + gtChangeBlock() + tripBlock();
@@ -1005,7 +1006,7 @@ VIEWS.today = function () {
     if (din.note) m += '<p class="small" style="margin:6px 0 0">' + esc(din.note) + '</p>';
     m += '<div class="btns" style="margin-top:12px">' + (din.cooked ? '' : '<button class="btn grow" data-act="cooked" data-date="' + t + '" data-meal="dinner" data-i="0">' + (eatenOnly ? 'Eaten' : 'Cooked it') + '</button>') + '<button class="btn alt" data-act="editDay" data-date="' + t + '">Change</button>' + (r ? '<button class="btn alt" data-act="openRecipe" data-id="' + r.id + '">Recipe</button>' : '') + '</div></section>';
   } else {
-    m += '<section class="sec box"><p class="lbl">Tonight</p><p style="margin:8px 0">Nothing planned for dinner.</p><div class="btns"><button class="btn" data-act="canCook">What can I cook?</button><button class="btn alt" data-act="editDay" data-date="' + t + '">Plan today</button><button class="btn alt" data-act="cookedFree">Log a meal</button></div></section>';
+    m += '<section class="sec box"><p class="lbl">Tonight</p><p style="margin:8px 0">Nothing planned for dinner.</p><div class="btns"><button class="btn" data-act="canCook">What to eat</button><button class="btn alt" data-act="editDay" data-date="' + t + '">Plan today</button><button class="btn alt" data-act="cookedFree">Log a meal</button></div></section>';
   }
   // today's meals
   m += '<section class="sec"><p class="lbl">Today</p>';
@@ -1054,7 +1055,7 @@ function viableCounts() {
   return d;
 }
 function viableCard() {
-  var d = viableCounts(), h = '<section class="sec"><p class="lbl">Meals you could make<button class="link" data-act="canCook">See them</button></p>';
+  var d = viableCounts(), h = '<section class="sec"><p class="lbl">Meals you could make<button class="link" data-act="canCook">What to eat</button></p>';
   [['breakfast', 'Breakfasts'], ['lunch', 'Lunches'], ['dinner', 'Dinners']].forEach(function (m) {
     var x = d[m[0]];
     h += '<div class="row"><b>' + m[1] + '</b><span class="small"><b class="' + (x.now.length ? 't-green' : 't-red') + '">' + x.now.length + ' now</b> <span class="mut">· ' + x.near.length + ' more with 1–2 items</span></span></div>';
@@ -1446,6 +1447,8 @@ function renderSheet() {
     h = bumpSheet(s);
   } else if (s.type === 'move') {
     h = moveSheet(s);
+  } else if (s.type === 'eat') {
+    h = eatSheet(s);
   } else if (s.type === 'canCook') {
     h = canCookSheet(s);
   } else if (s.type === 'addMeal') {
@@ -1472,6 +1475,51 @@ function renderSheet() {
   document.getElementById('sheetPanel').innerHTML = h;
 }
 
+/* v1.35 (LAR-044): "What to eat". Options for breakfast, lunch or dinner from what is in stock, best first: unfrozen leftovers, then recipes that use up what is
+   going off, fully covered ones, then ones needing only 1-2 named extras. Mixes proteins and cuisines, goes easy on beef, and skips what was cooked in the last week. */
+var EAT_MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner']];
+function eatOptions(meal) {
+  var picks = all('recipe').filter(function (r) { return mealTypes(r).indexOf(meal) >= 0; }).map(function (r) {
+    var c = stockCover(r), k = c.missing.length + c.short.length; if (k > 2) return null;
+    var since = r.lastCooked ? -daysUntil(r.lastCooked) : 99;
+    var sc = c.uses.length * 4 + (k === 0 ? 3 : 0) - k * 1.5 + (r.status === 'loved' ? 1 : 0) + (r.simple ? 0.5 : 0) - (/beef/i.test(r.mainProtein || '') ? 2 : 0) - (since < 7 ? 2 : 0);
+    return { r: r, c: c, k: k, sc: sc, extras: c.missing.concat(c.short) };
+  }).filter(Boolean).sort(function (a, b) { return b.sc - a.sc || a.r.name.localeCompare(b.r.name); });
+  var out = [], prot = {}, cui = {};
+  while (picks.length && out.length < 8) {   /* greedy, with a nudge towards a different protein or cuisine each time */
+    var best = 0, bs = -1e9;
+    picks.forEach(function (p, i) { var v = p.sc - 1.5 * (prot[norm(p.r.mainProtein || '')] || 0) - 1 * (cui[norm(p.r.cuisine || '')] || 0); if (v > bs) { bs = v; best = i; } });
+    var p = picks.splice(best, 1)[0]; out.push(p);
+    if (p.r.mainProtein) prot[norm(p.r.mainProtein)] = (prot[norm(p.r.mainProtein)] || 0) + 1; if (p.r.cuisine) cui[norm(p.r.cuisine)] = (cui[norm(p.r.cuisine)] || 0) + 1;
+  }
+  return out;
+}
+function eatLeftovers() {
+  return all('item').filter(function (i) { return i.kind === 'leftover' && num(i.qty) > 0 && locType(i.loc) !== 'freezer'; }).sort(function (a, b) { return (a.useBy || '9') < (b.useBy || '9') ? -1 : 1; });
+}
+function eatSheet(s) {
+  var meal = s.meal || ui.eatMeal || 'dinner';
+  var h = sheetHead('What to eat', 'From what is in the kitchen now');
+  h += '<div class="btns" style="margin-bottom:10px">' + EAT_MEALS.map(function (m) { return '<button class="chip ' + (m[0] === meal ? 't-acc' : 't-mut') + '" data-act="eatMeal" data-v="' + m[0] + '" aria-pressed="' + (m[0] === meal) + '">' + m[1] + '</button>'; }).join('') + '</div>';
+  var lo = meal === 'breakfast' ? [] : eatLeftovers();
+  if (lo.length) {
+    h += '<p class="lbl">Eat these first</p>';
+    lo.forEach(function (i) { h += '<div class="row click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><span><b>' + esc(i.name) + '</b> <span class="tag t-green">Leftovers</span><div class="mut small">' + esc(fmtQty(i.qty, i.unit)) + ' · ' + esc(locName(i.loc)) + (i.useBy ? ' · use by ' + fmtRel(i.useBy) : '') + '</div></span></div>'; });
+  }
+  var op = eatOptions(meal);
+  h += '<p class="lbl" style="margin-top:12px">Recipes</p>';
+  if (!op.length) h += '<p class="empty small">Nothing is within two items of ready. Add some shopping or finish the stock check, and more will show.</p>';
+  op.forEach(function (x) {
+    var r = x.r;
+    h += '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b>' + statusTag(r) + (x.k === 0 ? ' <span class="tag t-green">Ready</span>' : '') +
+      '<div class="mut small">' + esc([r.cuisine, r.mainProtein].filter(Boolean).join(' · ')) + (r.timeMin ? ((r.cuisine || r.mainProtein) ? ' · ' : '') + r.timeMin + ' min' : '') + '</div>' +
+      (x.c.uses.length ? '<div class="small t-green">Uses up: ' + esc(x.c.uses.join(', ')) + '</div>' : '') +
+      (x.k ? '<div class="small t-amber">Needs: ' + esc(x.extras.join(', ')) + '</div>' : '') + '</span><span class="btns" style="flex-shrink:0">' +
+      (x.k ? '<button class="btn alt sm" data-act="eatShop" data-id="' + r.id + '">Add to list</button>' : '') +
+      '<button class="btn alt sm" data-act="eatToday" data-id="' + r.id + '" data-v="' + meal + '">Today</button><button class="btn alt sm" data-act="openRecipe" data-id="' + r.id + '">Open</button></span></div>';
+  });
+  return h + '<p class="mut small">Salt, oil and other pantry basics are assumed. Recipes cooked in the last week, and too much beef, drop down the list.</p>';
+}
 /* What can I cook? recipes the kitchen stock covers, best first; ones that use up food going off float up */
 function canCookSheet(s) {
   var h = sheetHead('What can I cook?', 'From what is in the kitchen now');
@@ -1951,7 +1999,10 @@ ACT.pickOut = function () {
   addToPlan(s.date, s.meal, e); toast(left ? 'Added, with ' + left + ' portion' + (left > 1 ? 's' : '') + ' to the fridge' : 'Added');
   if (before) { openSheet({ type: 'bump', date: s.date, meal: s.meal, keep: planFor(s.date).meals[s.meal].length - 1 }); render({ keepSheet: true }); } else backToDay(s.date);
 };
-ACT.canCook = function () { openSheet({ type: 'canCook' }); };
+ACT.canCook = function () { openSheet({ type: 'eat', meal: ui.eatMeal || 'dinner' }); };
+ACT.eatMeal = function (e, v) { ui.eatMeal = v; ui.sheet.meal = v; renderSheet(); };
+ACT.eatShop = function (e, v, el) { var r = get(el.getAttribute('data-id')); if (!r) return; var n = 0; missingLines(r, num(r.servings) || 2).forEach(function (l) { if (onList(l.name)) return; put({ id: uidK('shop'), name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, why: r.name, ticked: false }); n++; }); toast(n ? n + ' added to the shopping list' : 'Already on the list'); renderSheet(); render({ keepSheet: true }); };
+ACT.eatToday = function (e, v, el) { var r = get(el.getAttribute('data-id')); if (!r) return; var m = el.getAttribute('data-v') || 'dinner'; addToPlan(todayStr(), m, { recipeId: r.id, make: num(r.servings) || 2, kcal: num(r.kcal), protein: num(r.protein) }); toast(r.name + ' added to today'); };
 ACT.canCookAll = function () { ui.sheet.all = !ui.sheet.all; renderSheet(); };
 ACT.cookTonight = function (e, v, el) { var r = get(el.getAttribute('data-id')); if (!r) return; var t = todayStr(), pp = clone(planFor(t)); pp.meals.dinner = pp.meals.dinner || []; if (pp.meals.dinner[0] && pp.meals.dinner[0].recipeId === r.id) { closeSheet(); render(); toast('Already tonight'); return; } pp.meals.dinner.unshift({ recipeId: r.id, make: num(r.servings) || 2, kcal: num(r.kcal), protein: num(r.protein) }); put(pp); closeSheet(); render(); publishCard(); toast(r.name + ' is tonight\'s dinner'); };
 ACT.tab = function (e, v) { ui.tab = v; try { sessionStorage.setItem('larder_tab', v); } catch (x) {} closeSheet(); render(); window.scrollTo(0, 0); };
