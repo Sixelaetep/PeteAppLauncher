@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.30</title>
+<title>Larder v1.31</title>
 <!--
+  Larder v1.31 (LAR-040, 20 Dec 2026): opening a stock item is instant (all() cached per store change, standard names cached, Recipes ask for worked out after the sheet shows). Stock: Coming up for their dates with 1 / 2 / 6 month choice. Today: Due this week (today or past, then later this week).
   Larder v1.30 (LAR-039, 20 Dec 2026): dog food comes off by itself: each finished day, feeds not ticked are taken off the pet stock (oldest first) and saved as auto in feed_<date>; settings.petAutoDone holds the last day done, petAuto:false turns it off. Launcher Needs attention for dog food now from 7 days left (was 5).
   Larder v1.29 (LAR-038, 20 Dec 2026): stock item form: How many / Counted in / Size of each pack sit together with a worked example; name fields grouped under Names recipes use.
   Larder v1.28 (LAR-037, 20 Dec 2026): stock items get Counts as (std), picked from the standard recipe ingredient names (datalist), matched exactly like the item name; the product name and brand stay as they are. Recipes tab: Tidy N ingredient names for all recipes, with a preview of every change before Apply.
@@ -195,7 +196,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.30';
+var PAL_APP_VERSION = '1.31';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -340,7 +341,7 @@ function meName() { return me() === 'lex' ? 'Lex' : 'Pete'; }
 /* ═══════════ store ═══════════ */
 var store = { recs: {}, pending: {} };   // recs: id -> record (may carry _deleted); pending: ids written locally and not yet confirmed in cloud
 function load() {
-  try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); store.recs = o.recs || {}; store.pending = o.pending || {}; } } catch (e) { store.recs = {}; }
+  try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); storeVer++; store.recs = o.recs || {}; store.pending = o.pending || {}; } } catch (e) { store.recs = {}; }
 }
 function save() {
   var body = JSON.stringify({ v: 1, recs: store.recs, pending: store.pending });
@@ -350,7 +351,14 @@ function save() {
   } catch (e) {}
 }
 function kindOf(id) { id = String(id); if (id === 'settings') return 'settings'; return id.split('_')[0]; }
-function all(kind) { var out = []; for (var k in store.recs) { var r = store.recs[k]; if (r && !r._deleted && kindOf(k) === kind) out.push(r); } return out; }
+/* v1.31 (LAR-040): all() is called thousands of times while a sheet draws (matching every recipe ingredient), so each kind is listed once per store change (storeVer) */
+var storeVer = 0, _allCache = { v: -1, k: {} };
+function all(kind) {
+  if (_allCache.v !== storeVer) _allCache = { v: storeVer, k: {} };
+  var c = _allCache.k[kind];
+  if (!c) { c = []; for (var k in store.recs) { var r = store.recs[k]; if (r && !r._deleted && kindOf(k) === kind) c.push(r); } _allCache.k[kind] = c; }
+  return c.slice();
+}
 function get(id) { var r = store.recs[id]; return r && !r._deleted ? r : null; }
 function settings() { var s = get('settings'); var o = clone(DEFAULT_SETTINGS); if (s) { for (var k in s) o[k] = s[k]; o.targets = Object.assign(clone(DEFAULT_SETTINGS.targets), s.targets || {}); } return o; }
 function put(rec, opts) {
@@ -358,7 +366,7 @@ function put(rec, opts) {
   if (kindOf(rec.id) === 'shop' && rec.shop == null && rec.name) { var us = all('item').filter(function (i) { return i.shop && norm(i.name) === norm(rec.name); })[0]; rec.shop = us ? us.shop : ''; }
   rec.updated_at = nowISO();
   rec.by = me();
-  store.recs[rec.id] = rec;
+  storeVer++; store.recs[rec.id] = rec;
   store.pending[rec.id] = 1;
   save();
   if (!(opts && opts.noPush)) pushOne(rec.id);
@@ -391,7 +399,7 @@ function pull() {
     if (!res || res.skipped) { setSync('local'); return; }
     var next = {};
     (res.merged || []).forEach(function (r) { if (r && r.id) next[r.id] = r; });
-    store.recs = next;
+    storeVer++; store.recs = next;
     // anything we wrote that the merge didn't push (pull pushes local-only records; newer local edits need a push)
     var ids = Object.keys(store.pending);
     store.pending = {};
@@ -698,10 +706,12 @@ function closeMatches(name, max) {
 }
 /* v1.19 (LAR-026): while an item is open, offer the recipe ingredient names (nothing in stock matches them yet) that share key words with it, to add under Also called */
 /* v1.28 (LAR-037): the standard names: every recipe ingredient name, tidied, once each (so a product can be told which one it counts as) */
+var _std = { v: -1, l: [] };
 function stdNames() {
+  if (_std.v === storeVer) return _std.l;
   var seen = {}, out = [];
   all('recipe').forEach(function (r) { (r.ingredients || []).forEach(function (g) { var n = tidyName(g.name), k = norm(n); if (!k || seen[k] || g.pantry && /^(salt|water)/.test(k)) return; seen[k] = 1; out.push(n); }); });
-  return out.sort(function (a, b) { return a < b ? -1 : 1; });
+  _std = { v: storeVer, l: out.sort(function (a, b) { return a < b ? -1 : 1; }) }; return _std.l;
 }
 function tidyAllPlan() { var out = []; all('recipe').forEach(function (r) { var tp = tidyPlan(r); if (tp.length) out.push({ r: r, plan: tp }); }); return out.sort(function (a, b) { return a.r.name < b.r.name ? -1 : 1; }); }
 function tidyAllSheet() {
@@ -714,15 +724,22 @@ function tidyAllSheet() {
 function akaSuggest(i, max) {
   var iw = sigWords(i.name || ''); if (!iw.length) return [];
   var have = (i.aka || []).map(norm), seen = {}, out = [];
+  var names = all('item').filter(function (x) { return x.kind !== 'leftover' && x.kind !== 'pet' && num(x.qty) > 0; }).map(function (x) { return [norm(x.name), (x.std ? norm(x.std) : ''), (x.aka || []).map(norm)]; });
   all('recipe').forEach(function (r) { (r.ingredients || []).forEach(function (g) {
-    var n = tidyName(g.name), k = norm(n); if (!k || seen[k] || have.indexOf(k) >= 0 || k === norm(i.name) || g.pantry || matchStock(n).length) return;
-    var ws = sigWords(n), sc = ws.filter(function (w) { return iw.indexOf(w) >= 0; }).length; if (sc) { seen[k] = 1; out.push({ n: n, sc: sc / Math.max(ws.length, iw.length) + sc }); }
+    var n = tidyName(g.name), k = norm(n); if (!k || seen[k] || have.indexOf(k) >= 0 || k === norm(i.name) || g.pantry) return;
+    seen[k] = 1;
+    if (names.some(function (z) { return z[0] === k || z[1] === k || z[2].indexOf(k) >= 0 || hasWords(z[0], k) || hasWords(k, z[0]); })) return;   /* something in stock already answers to that name */
+    var ws = sigWords(n), sc = ws.filter(function (w) { return iw.indexOf(w) >= 0; }).length; if (sc) out.push({ n: n, sc: sc / Math.max(ws.length, iw.length) + sc });
   }); });
   return out.sort(function (a, b) { return b.sc - a.sc; }).slice(0, max || 5).map(function (o) { return o.n; });
 }
 function akaSuggestHtml(i) {
-  var sg = akaSuggest(i); if (!sg.length) return '';
-  return '<div class="small" style="margin-top:4px">Recipes ask for: ' + sg.map(function (n) { return '<button type="button" class="chip t-mut" data-act="akaAdd" data-n="' + esc(n) + '">+ ' + esc(n) + '</button>'; }).join(' ') + '</div>';
+  setTimeout(function () {   /* v1.31: worked out after the sheet is on screen, so opening an item is instant */
+    var el = document.getElementById('akaSug'); if (!el || !ui.sheet) return;
+    var sg = akaSuggest(i); if (!sg.length) return;
+    el.innerHTML = 'Recipes ask for: ' + sg.map(function (n) { return '<button type="button" class="chip t-mut" data-act="akaAdd" data-n="' + esc(n) + '">+ ' + esc(n) + '</button>'; }).join(' ');
+  }, 30);
+  return '<div class="small" id="akaSug" style="margin-top:4px"></div>';
 }
 function closeHtml(name, act, extra) {
   var cm = closeMatches(name, 2); if (!cm.length) return '';
@@ -918,6 +935,34 @@ function tripBlock() {
   });
   return h + '</section>';
 }
+/* v1.31 (LAR-040): items coming up for a date. Any stock (kitchen and boxes, not spices, whose dates are only a guide) with a use-by or best-before from today to `days` ahead, soonest first.
+   Past-date items are included under days <= 7 so nothing slips between the lists. */
+function dueItems(days, fromDays) {
+  return all('item').filter(function (i) {
+    if (softDated(i) || num(i.qty) <= 0 || i.kind === 'pet') return false;
+    var d = i.useBy || i.bestBefore; if (!d) return false; var n = daysUntil(d); return n != null && n <= days && n >= (fromDays == null ? -999 : fromDays);
+  }).sort(function (a, b) { return String(a.useBy || a.bestBefore) < String(b.useBy || b.bestBefore) ? -1 : 1; });
+}
+function dueRow(i) {
+  var d = i.useBy || i.bestBefore, n = daysUntil(d), cls = n < 0 ? 't-red' : n <= 7 ? 't-amber' : 'mut';
+  return '<div class="row click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><span style="min-width:0"><b>' + esc(i.name) + '</b>' + (i.brand ? ' <span class="mut small">' + esc(i.brand) + '</span>' : '') + ' <span class="mut small">' + esc(fmtItemQty(i)) + ' \u00b7 ' + esc(LOC_NAME[i.loc] || '') + '</span></span><span class="small ' + cls + '" style="white-space:nowrap">' + (i.useBy ? 'Use by ' : 'Best by ') + esc(n < 0 ? fmtRel(d) : n < 14 ? fmtRel(d) : fmtD(d)) + '</span></div>';
+}
+function dueWeekBlock() {
+  var wk = dueItems(7), td = wk.filter(function (i) { return daysUntil(i.useBy || i.bestBefore) <= 0; }), later = wk.filter(function (i) { return daysUntil(i.useBy || i.bestBefore) > 0; });
+  if (!wk.length) return '';
+  var h = '<section class="sec"><p class="lbl">Due this week</p>';
+  if (td.length) h += '<p class="small t-red" style="margin:6px 0 0"><b>Today or already past</b></p>' + td.map(dueRow).join('');
+  if (later.length) h += '<p class="small mut" style="margin:8px 0 0"><b>Later this week</b></p>' + later.map(dueRow).join('');
+  return h + '</section>';
+}
+var DUE_WINS = [[30, '1 month'], [60, '2 months'], [180, '6 months']];
+function dueStockBlock() {
+  var w = ui.dueWin || 30, list = dueItems(w);
+  var h = '<section class="sec box" style="margin-bottom:14px"><p class="lbl">Coming up for their dates<span class="btns" style="display:inline-flex;gap:6px;margin-left:10px">' + DUE_WINS.map(function (x) { return '<button class="chip ' + (w === x[0] ? 't-acc' : 't-mut') + '" aria-pressed="' + (w === x[0]) + '" data-act="dueWin" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</span></p>';
+  if (!list.length) return h + '<p class="empty small">Nothing dated in the next ' + DUE_WINS.filter(function (x) { return x[0] === w; })[0][1] + '.</p></section>';
+  h += '<p class="mut small" style="margin:4px 0 0">' + list.length + ' item' + (list.length === 1 ? '' : 's') + ' · spices left out (their dates are a guide)</p>';
+  return h + '<div style="max-height:320px;overflow:auto;margin-top:6px">' + list.map(dueRow).join('') + '</div></section>';
+}
 function useSoonBlock() {
   var us = useSoon();
   var h = '<section class="sec"><p class="lbl">Use or bin</p>';
@@ -995,7 +1040,7 @@ VIEWS.today = function () {
   MEALS.forEach(function (mm) { (p.meals[mm[0]] || []).forEach(function (x, i) { any = true; m += '<div class="row"><span><span class="mut small" style="display:inline-block;width:82px;font-weight:700;text-transform:uppercase">' + mm[1] + '</span>' + esc(recipeName(x)) + recipeTag(x, t, mm[0], i) + (x.out ? ' <span class="tag t-amber">' + (x.where ? esc(x.where) : 'Out') + '</span>' : '') + (x.leftoverOf ? ' <span class="tag t-green">Leftovers</span>' : '') + (x.cooked ? ' <span class="tag t-green">Done</span>' : '') + '</span><span class="mut small" style="white-space:nowrap">' + fmtN(x.kcal || 0) + ' · ' + Math.round(x.protein || 0) + ' g</span></div>'; }); });
   if (!any) m += '<p class="empty small">No meals planned for today. Ask Claude to plan the week, or add meals in Plan.</p>';
   else { var gap = tg.kcal - tot.kcal; m += '<p class="mut small" style="margin:6px 0 0">' + (gap > 0 ? fmtN(gap) + ' kcal left for snacks or breakfast' : fmtN(-gap) + ' kcal over target') + ' · protein ' + (tot.protein < tg.pMin ? (tg.pMin - Math.round(tot.protein)) + ' g short' : 'on target') + '</p>'; }
-  m += '</section>' + intakeBlock() + petBlock() + useSoonBlock() + checkBlock() + '</div><div>';
+  m += '</section>' + intakeBlock() + petBlock() + useSoonBlock() + dueWeekBlock() + checkBlock() + '</div><div>';
   m += weekMini() + lowBlock() + shopMini() + '</div></div>';
   var pane = coverBlock(true) + rotateBlock() + expiringBlock() + recentBlock();
   if (!isDesk()) m += '<div class="hide-desk">' + coverBlock(true) + rotateBlock() + recentBlock() + '</div>';
@@ -1189,6 +1234,7 @@ VIEWS.stock = function () {
   var right = '<div class="btns"><button class="btn alt" data-act="startCheck">Stock check</button><button class="btn alt" data-act="openSettings" data-v="locs">Places</button><button class="btn" data-act="newItem">+ Add</button></div>';
   var m = head('Stock', desk ? 'Click a place to fold it · click any item to change it' : '', right);
   m += '<div style="margin-bottom:14px"><label class="f" for="stockQ" style="margin-top:0">Search</label><input type="search" id="stockQ" value="' + esc(ui.stockQ) + '" placeholder="e.g. rice"></div>';
+  if (!q) m += dueStockBlock();
   function rowsFor(list) {
     return list.sort(function (a, b) { return (a.kind === 'leftover' ? 0 : 1) - (b.kind === 'leftover' ? 0 : 1) || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1); }).map(function (i) {
       var d = i.useBy || i.bestBefore, soft = softDated(i), n = d && !soft ? daysUntil(d) : null;
@@ -1827,6 +1873,7 @@ ACT.tidyAllApply = function () {
   pl.forEach(function (x) { var r = clone(x.r); x.plan.forEach(function (c) { var ok = norm(c.from), nk = norm(c.to); if (st.aliases[ok] && !st.aliases[nk]) { st.aliases[nk] = st.aliases[ok]; delete st.aliases[ok]; moved++; } r.ingredients[c.i].name = c.to; n++; }); put(r); });
   if (moved) put(st); closeSheet(); render(); toast('Tidied ' + n + ' ingredient names in ' + pl.length + ' recipes');
 };
+ACT.dueWin = function (e, v) { ui.dueWin = num(v) || 30; render(); };
 ACT.tripSkip = function (e, v, el) { seenTrip(el.getAttribute('data-k')); render(); };
 ACT.logOpen = function (e, v) { openSheet({ type: 'log', kind: v || 'food', date: todayStr(), who: 'both', q: '' }); };
 ACT.logWho = function (e, v) { ui.sheet.who = v; var m = document.getElementById('lgMeal'); if (m) ui.sheet.meal = m.value; renderSheet(); };
@@ -2117,7 +2164,7 @@ function exportJSON() {
 function importJSON(text) {
   var o; try { o = JSON.parse(text); } catch (e) { toast('Not a Larder backup'); return; }
   if (!o || o.format !== 'larder-backup/1' || !Array.isArray(o.records)) { toast('Not a Larder backup'); return; }
-  var n = 0; o.records.forEach(function (r) { if (!r || !r.id) return; var cur = store.recs[r.id]; if (!cur || String(r.updated_at || '') > String(cur.updated_at || '')) { store.recs[r.id] = r; store.pending[r.id] = 1; n++; } });
+  var n = 0; o.records.forEach(function (r) { if (!r || !r.id) return; var cur = store.recs[r.id]; if (!cur || String(r.updated_at || '') > String(cur.updated_at || '')) { storeVer++; store.recs[r.id] = r; store.pending[r.id] = 1; n++; } });
   save(); render(); Object.keys(store.pending).forEach(pushOne); toast(n + ' record(s) restored');
 }
 
