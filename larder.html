@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.29</title>
+<title>Larder v1.30</title>
 <!--
+  Larder v1.30 (LAR-039, 20 Dec 2026): dog food comes off by itself: each finished day, feeds not ticked are taken off the pet stock (oldest first) and saved as auto in feed_<date>; settings.petAutoDone holds the last day done, petAuto:false turns it off. Launcher Needs attention for dog food now from 7 days left (was 5).
   Larder v1.29 (LAR-038, 20 Dec 2026): stock item form: How many / Counted in / Size of each pack sit together with a worked example; name fields grouped under Names recipes use.
   Larder v1.28 (LAR-037, 20 Dec 2026): stock items get Counts as (std), picked from the standard recipe ingredient names (datalist), matched exactly like the item name; the product name and brand stay as they are. Recipes tab: Tidy N ingredient names for all recipes, with a preview of every change before Apply.
   Larder v1.27 (LAR-036, 20 Dec 2026): prices. price_<name> records (price for qty unit, shop, date, src receipt|manual|web, hist). Shopping rows show ~£ and the header the estimate (unpriced counted); a price can be typed in the shop item sheet; recipes show cost and cost each with a pantry cost per serving (Settings, default 0.30); the week plan shows what cooking costs.
@@ -194,7 +195,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.29';
+var PAL_APP_VERSION = '1.30';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -402,7 +403,7 @@ function pull() {
     .then(function () { pulling = null; });
   return pulling;
 }
-function afterSync() { try { pullTrips(); } catch (e) {} try { logMealsToGym(); } catch (e) { slog('Gym log: ' + e.message); } try { publishCard(); } catch (e) {} }
+function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { pullTrips(); } catch (e) {} try { logMealsToGym(); } catch (e) { slog('Gym log: ' + e.message); } try { publishCard(); } catch (e) {} }
 
 /* Cooked meals → Gym Tracker. Each person's own session writes their own Gym entry (Gym tables are private to each person). */
 /* ═══════════ food & drink log: log_<id> {date, who, kind food|drink, meal, name, recipeId, itemId, portions, kcal, protein, volumeMl (totals), out, needsRecipe, used[], gymLogged} ═══════════ */
@@ -411,6 +412,26 @@ function logsFor(who, date) { return all('log').filter(function (l) { return l.w
 function petFood() { return all('item').filter(function (i) { return i.kind === 'pet' && num(i.qty) > 0; }).sort(byUseBy); }
 function petGrams() { var g = 0; petFood().forEach(function (i) { var a = itemAmountAs(i, 'g'); g += a != null ? a : 0; }); return g; }
 function petPerDay() { return (settings().pets || []).reduce(function (s, p) { return s + 2 * num(p.g); }, 0); }
+/* v1.30 (LAR-039): dog food comes off by itself. Each finished day (after settings.petAutoDone) any breakfast / dinner not ticked is fed automatically from the pet food stock,
+   oldest first, and recorded in that day's feed_ record as auto. Ticking on the day still works as before. */
+function petFeedOne(f, key, pt) {
+  var need = num(pt.g), took = [];
+  petFood().forEach(function (it) { if (need <= 0) return; var have = itemAmountAs(it, 'g'); if (!have) return; var g = Math.min(need, have), c = clone(it); c.qty = round1(Math.max(0, num(c.qty) - itemQtyIn(c, g, 'g'))); put(c); took.push({ itemId: it.id, g: g }); need -= g; });
+  f.ticks[key] = { g: num(pt.g), at: nowISO(), took: took, auto: true };
+}
+function petAutoFeed() {
+  var st = settings(), pets = st.pets || []; if (!pets.length || st.petAuto === false) return;
+  var done = st.petAutoDone || todayStr(), yest = addDays(todayStr(), -1), d = done, n = 0, g0 = petGrams();
+  if (done >= yest) { if (!st.petAutoDone) { var s0 = clone(st); s0.petAutoDone = todayStr(); put(s0); } return; }
+  for (var k = 0; k < 60 && d < yest; k++) {
+    d = addDays(d, 1);
+    var f = clone(get('feed_' + d) || { id: 'feed_' + d, date: d, ticks: {} }); f.ticks = f.ticks || {};
+    pets.forEach(function (pt) { ['b', 'd'].forEach(function (m) { var key = pt.id + '_' + m; if (!f.ticks[key]) { petFeedOne(f, key, pt); n++; } }); });
+    put(f);
+  }
+  var s2 = clone(settings()); s2.petAutoDone = d; put(s2);
+  if (n) { slog('Dog food: ' + n + ' feeds taken off automatically, ' + fmtN(Math.round(g0 - petGrams())) + ' g'); render({ keepSheet: true }); }
+}
 function petDaysLeft() { var d = petPerDay(); return d ? petGrams() / d : Infinity; }
 function intakeTotals(who, date) { var t = { kcal: 0, protein: 0, ml: 0 }; logsFor(who, date).forEach(function (l) { t.kcal += num(l.kcal); t.protein += num(l.protein); t.ml += num(l.volumeMl); }); return t; }
 function gymMeal(m) { return m === 'breakfast' || m === 'lunch' || m === 'dinner' ? m : 'other'; }
@@ -2079,7 +2100,7 @@ function publishCard() {
   };
   var attention = [];
   us.forEach(function (i) { var n = daysUntil(i.useBy); attention.push({ id: 'use_' + i.id + '_' + i.useBy, level: n <= 0 ? 'action' : 'soon', title: (n < 0 ? 'Check or bin: ' : n === 0 ? 'Use today: ' : 'Use soon: ') + i.name, sub: fmtQty(i.qty, i.unit) + ' · ' + LOC_NAME[i.loc] + ' · use by ' + fmtD(i.useBy), due: i.useBy, open: { view: 'today' } }); });
-  var pdl = petDaysLeft(); if ((settings().pets || []).length && pdl < 5) attention.push({ id: 'pet_' + t + '_' + Math.floor(pdl), level: pdl < 2 ? 'action' : 'soon', title: 'Dog food: ' + (pdl < 1 ? 'less than a day left' : 'about ' + Math.floor(pdl) + ' days left'), sub: fmtN(Math.round(petGrams())) + ' g in stock', open: { view: 'shop' } });
+  var pdl = petDaysLeft(); if ((settings().pets || []).length && pdl < 7) attention.push({ id: 'pet_' + t + '_' + Math.floor(pdl), level: pdl < 2 ? 'action' : 'soon', title: 'Dog food: ' + (pdl < 1 ? 'less than a day left' : 'about ' + Math.floor(pdl) + ' days left'), sub: fmtN(Math.round(petGrams())) + ' g in stock', open: { view: 'shop' } });
   var gch = gtChanges(); if (gch.length) attention.push({ id: 'gtchg_' + gch.length + '_' + gch.map(function (c) { return c.key + c.sig; }).join('|').split('').reduce(function (h, ch) { return (h * 31 + ch.charCodeAt(0)) >>> 0; }, 7), level: 'soon', title: 'Gigs & Trips changed: ' + gch.length + ' booked meal' + (gch.length === 1 ? '' : 's') + ' to check', sub: gch.slice(0, 2).map(function (c) { return recipeName(c.entry) + (c.type === 'gone' ? ' (gone)' : ' (moved)'); }).join(', '), open: { view: 'today' } });
   if (lo.length) attention.push({ id: 'low_' + t, level: 'info', title: 'Running low: ' + lo.slice(0, 3).map(function (i) { return i.name; }).join(', ') + (lo.length > 3 ? ' +' + (lo.length - 3) : ''), sub: 'Add to the shopping list in Larder', open: { view: 'shop' } });
   if (ex.length) attention.push({ id: 'boxexp_' + ex.map(function (i) { return i.id; }).join('').length, level: 'info', title: ex.length + ' box item' + (ex.length === 1 ? '' : 's') + ' expire within ' + (settings().expiryWarnDays || 60) + ' days', sub: ex.slice(0, 3).map(function (i) { return i.name; }).join(', '), open: { view: 'stock' } });
