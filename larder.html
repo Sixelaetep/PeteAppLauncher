@@ -9,8 +9,9 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.37</title>
+<title>Larder v1.38</title>
 <!--
+  Larder v1.38 (LAR-047, 20 Dec 2026): wanted meals split into breakfast, lunch and dinner with a count each (shopping list scales with it) and recommended picks; Throw out section on Today.
   Larder v1.37 (LAR-046, 20 Dec 2026): Plan tab becomes Week: ideas ranked by dates, favourites, leaner meals and variety; wanted meals build the shopping list; booked meals; Plan by day kept.
   Larder v1.36 (LAR-045, 20 Dec 2026): Today rebuilt around meals Pete wants (they drive the shopping list), What to eat inline with portions and days, dogs, shopping, dates; What to eat opens centred; Stock dates block can be hidden.
   Larder v1.35 (LAR-044, 20 Dec 2026): What to eat (replaces What can I cook): ranked breakfast, lunch and dinner options that use up what is going off, unfrozen leftovers first, recipes needing 1-2 named extras with one-tap add to list.
@@ -205,7 +206,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.37';
+var PAL_APP_VERSION = '1.38';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -941,9 +942,16 @@ function dueStockBlock() {
   h += '<p class="mut small" style="margin:4px 0 0">' + list.length + ' item' + (list.length === 1 ? '' : 's') + ' · spices left out (their dates are a guide)</p>';
   return h + '<div style="max-height:320px;overflow:auto;margin-top:6px">' + list.map(dueRow).join('') + '</div></section>';
 }
+function throwOutBlock() {
+  var list = all('item').filter(function (i) { return i.useBy && num(i.qty) > 0 && !softDated(i) && i.kind !== 'pet' && daysUntil(i.useBy) < 0; }).sort(function (a, b) { return a.useBy < b.useBy ? -1 : 1; });
+  if (!list.length) return '';
+  var h = '<section class="sec box"><p class="lbl t-red">Throw out</p>';
+  list.forEach(function (i) { h += '<div class="row"><div class="grow click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b> <span class="mut">' + esc(fmtItemQty(i)) + (i.kind === 'leftover' ? ' · leftovers' : '') + ' · ' + esc(locName(i.loc)) + '</span><div class="small t-red">Went off ' + fmtRel(i.useBy) + '</div></div><button class="btn alt sm" data-act="binItem" data-id="' + i.id + '">Binned</button></div>'; });
+  return h + '</section>';
+}
 function useSoonBlock() {
-  var us = useSoon();
-  var h = '<section class="sec"><p class="lbl">Use or bin</p>';
+  var us = useSoon().filter(function (i) { return daysUntil(i.useBy) >= 0; });
+  var h = '<section class="sec"><p class="lbl">Use soon</p>';
   if (!us.length) return h + '<p class="empty small">Nothing going off in the next ' + (settings().useSoonDays || 2) + ' days.</p></section>';
   us.forEach(function (i) {
     var n = daysUntil(i.useBy), cls = n < 0 ? 't-red' : n === 0 ? 't-red' : 't-amber';
@@ -1018,7 +1026,7 @@ VIEWS.today = function () {
 
   m += '</section>';
   m += wantBlock() + eatInline() + dueTodayBlock() + '</div><div>';
-  m += petBlock() + shopMini() + useSoonBlock() + viableCard() + checkBlock() + lowBlock() + '</div></div>';
+  m += throwOutBlock() + petBlock() + shopMini() + useSoonBlock() + viableCard() + checkBlock() + lowBlock() + '</div></div>';
   var pane = rotateBlock() + expiringBlock() + recentBlock();
   if (!isDesk()) m += '<div class="hide-desk">' + rotateBlock() + recentBlock() + '</div>';
   return { main: m, pane: pane };
@@ -1505,9 +1513,9 @@ function eatOptions(meal) {
    meals Pete wants (which build the shopping list) and what is already booked. The day-by-day planner is still there as "Plan by day". */
 function weekUses(r, soon) { var out = []; (r.ingredients || []).forEach(function (g) { if (g.pantry || g.optional || !g.name) return; if (matchStock(g.name).some(function (i) { return soon[i.id]; })) out.push(g.name); }); return out; }
 function isVegRecipe(r) { return /veg|vegan|vegetarian/i.test((r.tags || []).join(' ') + ' ' + (r.mainProtein || '')) || !r.mainProtein; }
-function weekIdeas() {
+function weekIdeas(meal) {
   var soon = {}; dueItems(7).forEach(function (i) { if (!isBox(i.loc)) soon[i.id] = 1; });
-  var picks = all('recipe').filter(function (r) { var mt = mealTypes(r); return mt.indexOf('dinner') >= 0 || mt.indexOf('lunch') >= 0; }).map(function (r) {
+  var picks = all('recipe').filter(function (r) { var mt = mealTypes(r); return meal ? mt.indexOf(meal) >= 0 : (mt.indexOf('dinner') >= 0 || mt.indexOf('lunch') >= 0); }).map(function (r) {
     var c = stockCover(r), k = c.missing.length + c.short.length; if (k > 4) return null;
     var uses = weekUses(r, soon), cooked = num(r.timesCooked), since = r.lastCooked ? -daysUntil(r.lastCooked) : 99, why = [];
     var sc = uses.length * 4 - 0.7 * k;
@@ -1537,16 +1545,10 @@ function bookedWeek() {
 function weekView() {
   var m = head('This week', 'Pick what you fancy and the shopping list follows', '<button class="btn alt" data-act="planDays">Plan by day</button>');
   m += gtChangeBlock() + tripBlock() + '<div class="cols c2d"><div>' + wantBlock();
-  var want = wantedIds(), ideas = weekIdeas();
-  m += '<section class="sec"><p class="lbl">Ideas for the week</p><p class="mut small" style="margin:2px 0 6px">Ranked by what is going out of date, then your favourites, then leaner meals, mixing meats and veg.</p>';
-  if (!ideas.length) m += '<p class="empty small">No recipe is within four items of ready. Do a stock check, or pick meals above.</p>';
-  ideas.forEach(function (x) {
-    var r = x.r, w = want.indexOf(r.id) >= 0;
-    m += '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b>' + statusTag(r) + (x.k === 0 ? ' <span class="tag t-green">Ready</span>' : '') +
-      '<div class="mut small">' + esc([r.cuisine, r.mainProtein, r.timeMin ? r.timeMin + ' min' : ''].filter(Boolean).join(' · ')) + '</div>' +
-      (x.why.length ? '<div class="small t-green">' + esc(x.why.join(' · ')) + '</div>' : '') + (x.k ? '<div class="small t-amber">Needs: ' + esc(x.extras.join(', ')) + '</div>' : '') +
-      '</span><span class="btns" style="flex-shrink:0"><button class="btn' + (w ? '' : ' alt') + ' sm" data-act="wantToggle" data-id="' + r.id + '">' + (w ? '✓ Want' : 'I want this') + '</button><button class="btn alt sm" data-act="openRecipe" data-id="' + r.id + '">Open</button></span></div>';
-  });
+  var wm = ui.weekMeal || 'dinner', ideas = weekIdeas(wm);
+  m += '<section class="sec"><p class="lbl">Ideas for the week</p><div class="btns" style="margin:6px 0">' + EAT_MEALS.map(function (x) { return '<button class="chip ' + (x[0] === wm ? 't-acc' : 't-mut') + '" data-act="weekMeal" data-v="' + x[0] + '" aria-pressed="' + (x[0] === wm) + '">' + x[1] + '</button>'; }).join('') + '</div><p class="mut small" style="margin:2px 0 6px">Ranked by what is going out of date, then your favourites, then leaner meals, mixing meats and veg.</p>';
+  if (!ideas.length) m += '<p class="empty small">No ' + wm + ' recipe is within four items of ready. Do a stock check, or pick meals above.</p>';
+  ideas.forEach(function (x) { m += wantRow(x.r, wm, x.why.length ? '<div class="small t-green">' + esc(x.why.join(' · ')) + '</div>' : ''); });
   m += '</section></div><div>' + bookedWeek() + dueTodayBlock() + shopMini() + '</div></div>';
   return { main: m, pane: '', nopane: true };
 }
@@ -1570,8 +1572,10 @@ function portionInfo(r) {   /* how many portions the stock makes of a recipe, an
   return { portions: po, days: Math.floor(po / people), people: people };
 }
 function portionText(po) { if (!po || po.portions < 1) return ''; return po.portions + ' portion' + (po.portions === 1 ? '' : 's') + ' · ' + (po.days >= 1 ? po.days + ' day' + (po.days === 1 ? '' : 's') : 'one meal for one'); }
-function wantedIds() { var w = get('wanted_1'); return w && w.items ? w.items.filter(function (id) { return get(id); }) : []; }
-function setWanted(ids) { var w = clone(get('wanted_1') || { id: 'wanted_1' }); w.items = ids; put(w); }
+function wantedList() { var w = get('wanted_1'); if (!w || !w.items) return []; return w.items.map(function (x) { return typeof x === 'string' ? { id: x, meal: (mealTypes(get(x) || {})[0] || 'dinner'), n: 1 } : x; }).filter(function (x) { return get(x.id); }); }
+function wantedIds() { return wantedList().map(function (x) { return x.id; }); }
+function setWantedList(l) { var w = clone(get('wanted_1') || { id: 'wanted_1' }); w.items = l; put(w); }
+function wantStepBy(id, meal, d) { var l = wantedList(), k = -1; l.forEach(function (x, i) { if (x.id === id && x.meal === meal) k = i; }); if (k < 0) { if (d > 0) l.push({ id: id, meal: meal, n: d }); } else { l[k].n += d; if (l[k].n < 1) l.splice(k, 1); } setWantedList(l); }
 function eatBody(meal, limit) {
   var h = '<div class="btns" style="margin-bottom:10px">' + EAT_MEALS.map(function (m) { return '<button class="chip ' + (m[0] === meal ? 't-acc' : 't-mut') + '" data-act="eatMeal" data-v="' + m[0] + '" aria-pressed="' + (m[0] === meal) + '">' + m[1] + '</button>'; }).join('') + '</div>';
   var lo = meal === 'breakfast' ? [] : eatLeftovers(), people = num(settings().people) || 2;
@@ -1582,13 +1586,13 @@ function eatBody(meal, limit) {
   h += '<p class="lbl" style="margin-top:12px">Recipes</p>';
   if (!op.length) h += '<p class="empty small">Nothing is within two items of ready. Add some shopping or finish the stock check, and more will show.</p>';
   op.slice(0, limit || 99).forEach(function (x) {
-    var r = x.r, po = x.k === 0 ? portionText(portionInfo(r)) : '', wanted = want.indexOf(r.id) >= 0;
+    var r = x.r, po = x.k === 0 ? portionText(portionInfo(r)) : '', wanted = wantedList().some(function (y) { return y.id === r.id && y.meal === meal; });
     h += '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b>' + statusTag(r) + (x.k === 0 ? ' <span class="tag t-green">Ready</span>' : '') +
       '<div class="mut small">' + esc([r.cuisine, r.mainProtein].filter(Boolean).join(' · ')) + (r.timeMin ? ((r.cuisine || r.mainProtein) ? ' · ' : '') + r.timeMin + ' min' : '') + '</div>' +
       (po ? '<div class="small"><b>' + esc(po) + '</b> in stock</div>' : '') +
       (x.c.uses.length ? '<div class="small t-green">Uses up: ' + esc(x.c.uses.join(', ')) + '</div>' : '') +
       (x.k ? '<div class="small t-amber">Needs: ' + esc(x.extras.join(', ')) + '</div>' : '') + '</span><span class="btns" style="flex-shrink:0">' +
-      '<button class="btn' + (wanted ? '' : ' alt') + ' sm" data-act="wantToggle" data-id="' + r.id + '" aria-pressed="' + wanted + '">' + (wanted ? '✓ Want' : 'I want this') + '</button>' +
+      '<button class="btn' + (wanted ? '' : ' alt') + ' sm" data-act="wantToggle" data-id="' + r.id + '" data-v="' + meal + '" aria-pressed="' + wanted + '">' + (wanted ? '✓ Want' : 'I want this') + '</button>' +
       (x.k ? '<button class="btn alt sm" data-act="eatShop" data-id="' + r.id + '">Add to list</button>' : '') +
       '<button class="btn alt sm" data-act="eatToday" data-id="' + r.id + '" data-v="' + meal + '">Today</button><button class="btn alt sm" data-act="openRecipe" data-id="' + r.id + '">Open</button></span></div>';
   });
@@ -1598,24 +1602,37 @@ function eatSheet(s) {
   var meal = s.meal || ui.eatMeal || 'dinner';
   return sheetHead('What to eat', 'From what is in the kitchen now') + eatBody(meal) + '<p class="mut small">Salt, oil and other pantry basics are assumed. Portions are what the stock makes; days is portions shared between ' + (num(settings().people) || 2) + ' people. Recipes cooked in the last week, and too much beef, drop down the list.</p>';
 }
+function wantRow(r, meal, extra) {
+  var l = wantedList().filter(function (x) { return x.id === r.id && x.meal === meal; })[0];
+  var c = stockCover(r), k = c.missing.length + c.short.length;
+  return '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b>' + statusTag(r) + (k === 0 ? ' <span class="tag t-green">Ready</span>' : '') + '<div class="mut small">' + esc([r.cuisine, r.mainProtein, r.timeMin ? r.timeMin + ' min' : ''].filter(Boolean).join(' · ')) + '</div>' + (extra || '') + (k ? '<div class="small t-amber">Needs: ' + esc(c.missing.concat(c.short).join(', ')) + '</div>' : '') + '</span>' +
+    '<span class="btns" style="flex-shrink:0">' + (l ? '<button class="btn alt sm" data-act="wantStep" data-id="' + r.id + '" data-meal="' + meal + '" data-v="-1" aria-label="One less">−</button><b>×' + l.n + '</b>' : '') + '<button class="btn' + (l ? '' : ' alt') + ' sm" data-act="wantStep" data-id="' + r.id + '" data-meal="' + meal + '" data-v="1">' + (l ? '+' : 'Add') + '</button></span></div>';
+}
 function wantPickSheet(s) {
-  var q = norm(s.q || ''), want = wantedIds();
-  var h = sheetHead('Pick the meals you want', 'They drive the shopping list');
-  h += '<input type="search" id="wpQ" value="' + esc(s.q || '') + '" placeholder="Search recipes" style="width:100%;margin-bottom:8px">';
-  var rs = all('recipe').filter(function (r) { return mealTypes(r).length && (!q || norm(r.name).indexOf(q) >= 0); }).map(function (r) { var c = stockCover(r); return { r: r, k: c.missing.length + c.short.length, c: c }; })
-    .sort(function (a, b) { return a.k - b.k || a.r.name.localeCompare(b.r.name); });
-  rs.slice(0, 60).forEach(function (x) { var r = x.r, w = want.indexOf(r.id) >= 0;
-    h += '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b>' + statusTag(r) + '<div class="mut small">' + esc(mealTypes(r).join(' / ')) + (x.k === 0 ? ' · <span class="t-green">ready</span>' : ' · <span class="t-amber">needs ' + esc(x.c.missing.concat(x.c.short).slice(0, 4).join(', ')) + (x.k > 4 ? '…' : '') + '</span>') + '</div></span><button class="btn' + (w ? '' : ' alt') + ' sm" data-act="wantToggle" data-id="' + r.id + '">' + (w ? '✓ Want' : 'Add') + '</button></div>'; });
+  var meal = s.meal || 'dinner', q = norm(s.q || ''), ml = (EAT_MEALS.filter(function (m) { return m[0] === meal; })[0] || [0, 'Dinner'])[1];
+  var h = sheetHead('Pick ' + ml.toLowerCase() + 's', 'Tap Add once for each time you want it');
+  h += '<input type="search" id="wpQ" value="' + esc(s.q || '') + '" placeholder="Search ' + esc(ml.toLowerCase()) + ' recipes" style="width:100%;margin-bottom:8px">';
+  var rec = q ? [] : weekIdeas(meal).slice(0, 6);
+  if (rec.length) { h += '<p class="lbl">Recommended</p>'; rec.forEach(function (x) { h += wantRow(x.r, meal, x.why.length ? '<div class="small t-green">' + esc(x.why.join(' · ')) + '</div>' : ''); }); }
+  var recIds = {}; rec.forEach(function (x) { recIds[x.r.id] = 1; });
+  var rs = all('recipe').filter(function (r) { return mealTypes(r).indexOf(meal) >= 0 && !recIds[r.id] && (!q || norm(r.name).indexOf(q) >= 0); }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  h += '<p class="lbl" style="margin-top:12px">All ' + esc(ml.toLowerCase()) + ' recipes</p>';
+  if (!rs.length) h += '<p class="empty small">Nothing matches.</p>';
+  rs.slice(0, 60).forEach(function (r) { h += wantRow(r, meal, ''); });
   return h + '<div class="btns" style="margin-top:12px"><button class="btn grow" data-act="closeSheetBtn">Done</button></div>';
 }
 function wantBlock() {
-  var ids = wantedIds(), h = '<section class="sec box"><p class="lbl">Meals I want this week<button class="link" data-act="wantPick">+ Pick meals</button></p>';
-  if (!ids.length) return h + '<p class="empty small">Pick the meals you fancy and the shopping list fills in what is missing. Or choose from What to eat below.</p></section>';
-  ids.forEach(function (id) {
-    var r = get(id), c = stockCover(r), k = c.missing.length + c.short.length, po = k === 0 ? portionText(portionInfo(r)) : '';
-    h += '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b>' + (k === 0 ? ' <span class="tag t-green">Ready</span>' : '') + (po ? '<div class="small mut">' + esc(po) + ' in stock</div>' : '') + (k ? '<div class="small t-amber">Needs: ' + esc(c.missing.concat(c.short).join(', ')) + '</div>' : '') + '</span><span class="btns" style="flex-shrink:0"><button class="btn alt sm" data-act="wantCook" data-id="' + id + '">Cook today</button><button class="btn alt sm" data-act="wantToggle" data-id="' + id + '" aria-label="Remove ' + esc(r.name) + '">✕</button></span></div>';
+  var l = wantedList(), h = '<section class="sec box"><p class="lbl">Meals I want this week</p>';
+  EAT_MEALS.forEach(function (m) {
+    var mine = l.filter(function (x) { return x.meal === m[0]; });
+    h += '<p class="small" style="margin:10px 0 2px;display:flex;justify-content:space-between;align-items:center"><b style="text-transform:uppercase">' + m[1] + '</b><button class="link" data-act="wantPick" data-v="' + m[0] + '">+ Add</button></p>';
+    if (!mine.length) h += '<p class="empty small" style="margin:0">None picked.</p>';
+    mine.forEach(function (x) {
+      var r = get(x.id), c = stockCover(r, (num(r.servings) || 2) * x.n), k = c.missing.length + c.short.length, po = k === 0 ? portionText(portionInfo(r)) : '';
+      h += '<div class="row"><span style="min-width:0"><b>' + esc(r.name) + '</b> <b>×' + x.n + '</b>' + (k === 0 ? ' <span class="tag t-green">Ready</span>' : '') + (po ? '<div class="small mut">' + esc(po) + ' in stock</div>' : '') + (k ? '<div class="small t-amber">Needs: ' + esc(c.missing.concat(c.short).join(', ')) + '</div>' : '') + '</span><span class="btns" style="flex-shrink:0"><button class="btn alt sm" data-act="wantStep" data-id="' + x.id + '" data-meal="' + x.meal + '" data-v="-1" aria-label="One less">−</button><button class="btn alt sm" data-act="wantStep" data-id="' + x.id + '" data-meal="' + x.meal + '" data-v="1" aria-label="One more">+</button><button class="btn alt sm" data-act="wantCook" data-id="' + x.id + '" data-meal="' + x.meal + '">Cook today</button></span></div>';
+    });
   });
-  return h + '<div class="btns" style="margin-top:10px"><button class="btn grow" data-act="wantShop">Add what is missing to the shopping list</button></div></section>';
+  return h + '<div class="btns" style="margin-top:12px"><button class="btn grow" data-act="wantShop"' + (l.length ? '' : ' disabled') + '>Add what is missing to the shopping list</button></div></section>';
 }
 function eatInline() {
   var meal = ui.eatMeal || (new Date().getHours() < 10 ? 'breakfast' : new Date().getHours() < 15 ? 'lunch' : 'dinner');
@@ -2106,15 +2123,17 @@ ACT.pickOut = function () {
 };
 ACT.canCook = function () { openSheet({ type: 'eat', meal: ui.eatMeal || 'dinner' }); };
 ACT.eatMeal = function (e, v) { ui.eatMeal = v; if (ui.sheet && ui.sheet.type === 'eat') { ui.sheet.meal = v; renderSheet(); } else render(); };
-ACT.wantToggle = function (e, v, el) { var id = el.getAttribute('data-id'), ids = wantedIds().slice(), k = ids.indexOf(id); if (k >= 0) ids.splice(k, 1); else ids.push(id); setWanted(ids); if (ui.sheet) renderSheet(); render({ keepSheet: true }); };
-ACT.wantPick = function () { openSheet({ type: 'wantPick', q: '' }); };
-ACT.wantCook = function (e, v, el) { var r = get(el.getAttribute('data-id')); if (!r) return; var mt = mealTypes(r), m = mt.indexOf('dinner') >= 0 ? 'dinner' : mt[0] || 'dinner'; addToPlan(todayStr(), m, { recipeId: r.id, make: num(r.servings) || 2, kcal: num(r.kcal), protein: num(r.protein) }); setWanted(wantedIds().filter(function (id) { return id !== r.id; })); toast(r.name + ' is on today'); render(); };
+ACT.wantToggle = function (e, v, el) { var id = el.getAttribute('data-id'), meal = el.getAttribute('data-v') || 'dinner', l = wantedList(), has = l.some(function (x) { return x.id === id && x.meal === meal; }); wantStepBy(id, meal, has ? -99 : 1); if (ui.sheet) renderSheet(); render({ keepSheet: true }); };
+ACT.wantStep = function (e, v, el) { wantStepBy(el.getAttribute('data-id'), el.getAttribute('data-meal') || 'dinner', +v || 1); if (ui.sheet) renderSheet(); render({ keepSheet: true }); };
+ACT.wantPick = function (e, v) { openSheet({ type: 'wantPick', meal: v || 'dinner', q: '' }); };
+ACT.wantCook = function (e, v, el) { var r = get(el.getAttribute('data-id')); if (!r) return; var m = el.getAttribute('data-meal') || 'dinner'; addToPlan(todayStr(), m, { recipeId: r.id, make: num(r.servings) || 2, kcal: num(r.kcal), protein: num(r.protein) }); wantStepBy(r.id, m, -1); toast(r.name + ' is on today'); render(); };
 ACT.wantShop = function () {
   var agg = {}, n = 0;
-  wantedIds().forEach(function (id) { var r = get(id); missingLines(r, num(r.servings) || 2).forEach(function (l) { var k = norm(l.name) + '|' + l.unit; if (agg[k]) { agg[k].qty = round1(agg[k].qty + l.qty); agg[k].why.push(r.name); } else { agg[k] = { name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, why: [r.name] }; } }); });
+  wantedList().forEach(function (x) { var r = get(x.id); missingLines(r, (num(r.servings) || 2) * x.n).forEach(function (l) { var k = norm(l.name) + '|' + l.unit; if (agg[k]) { agg[k].qty = round1(agg[k].qty + l.qty); agg[k].why.push(r.name); } else { agg[k] = { name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, why: [r.name] }; } }); });
   Object.keys(agg).forEach(function (k) { var l = agg[k]; if (onList(l.name)) return; put({ id: uidK('shop'), name: l.name, qty: l.qty, unit: l.unit, aisle: l.aisle, why: l.why.join(', '), ticked: false }); n++; });
   toast(n ? n + ' added to the shopping list' : 'Nothing new to add'); render();
 };
+ACT.weekMeal = function (e, v) { ui.weekMeal = v; render(); };
 ACT.planDays = function () { ui.planMode = 'days'; render(); };
 ACT.planWeek = function () { ui.planMode = 'week'; render(); };
 ACT.dueFold = function () { ui.dueShut = !ui.dueShut; render(); };
