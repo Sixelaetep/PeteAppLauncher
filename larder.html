@@ -9,7 +9,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v1.40</title>
+<title>Larder v1.50</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -215,7 +215,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 <script src="pal-shared.js?v=1.16.0"></script>
 <script>
 'use strict';
-var PAL_APP_VERSION = '1.40';
+var PAL_APP_VERSION = '1.50';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -350,6 +350,142 @@ function fmtQty(q, u) {
   return s + ' ' + u;
 }
 
+/* ═══════════ LarderCore: pure logic ═══════════
+   v1.50 (LAR-050, rebuild Phase 1). Nothing in this section reads the screen, the store or the network: data goes in, data comes out,
+   so LarderTests.run() can test it on sample records. The app (store, views) calls it through small adapters below.
+   Units: the helpers above (unitBase, toBase, itemQtyIn, itemAmountAs). Matching and FIFO allocation: here. Transactions: here. */
+var LC = (function () {
+  function r3(n) { return Math.round(n * 1000) / 1000; }
+  /* canonical key: normalised name with plural endings removed word by word ("Tomatoes" and "tomato" share a key; "sage" and "sausages" do not) */
+  function key(name) { return norm(name).split(' ').filter(Boolean).map(sing).join(' '); }
+  function lotDate(i) { return i.useBy || i.bestBefore || '9999-12-31'; }
+  /* oldest first: earliest use-by (or best-before), then earliest bought, then id so the order is always the same for the same stock */
+  function fifoSort(a, b) {
+    var x = lotDate(a), y = lotDate(b); if (x !== y) return x < y ? -1 : 1;
+    var p = a.boughtOn || '9999', q = b.boughtOn || '9999'; if (p !== q) return p < q ? -1 : 1;
+    return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+  }
+  var PRODUCT_WORDS = { of: 1, stock: 1, pot: 1, soup: 1, beans: 1, bean: 1, vinegar: 1, sauce: 1, paste: 1, cube: 1, cubes: 1, powder: 1, granules: 1, chunks: 1, steaks: 1, burger: 1, gherkin: 1, cider: 1, juice: 1, jam: 1, flavour: 1, flavoured: 1, crisps: 1, biscuits: 1, cake: 1, pie: 1, ice: 1, pudding: 1 };
+  var MODIFIER_BLOCK = { peanut: 1, almond: 1, cashew: 1, nut: 1, chocolate: 1, coconut: 1, cocoa: 1, apple: 1, lemon: 1, garlic: 1, cream: 1 };
+  function hasW(hay, needle) { return !!needle && (' ' + hay + ' ').indexOf(' ' + needle + ' ') >= 0; }
+  /* a looser (word-based) match is allowed unless it changes the product */
+  function partialOK(n, i, ctx) {
+    var m = norm(i.name), nw = n.split(' '), mw = m.split(' ');
+    if (/\bfresh\b/.test(n) && !/\bfresh\b/.test(m) && ((ctx.isSpice && ctx.isSpice(i)) || /\b(dried|ground|powder|granules)\b/.test(String(i.name).toLowerCase()))) return false;   /* fresh herbs are not the dried jar */
+    var extra = mw.filter(function (w) { return nw.indexOf(w) < 0; });
+    /* v1.50: the same guards the other way round: the recipe's name carries the extra word ("peanut butter" is not plain butter, "chicken stock" is not chicken) */
+    var nExtra = nw.filter(function (w) { return mw.indexOf(w) < 0; });
+    if (nExtra.length && mw.length === 1 && nExtra.some(function (w) { return MODIFIER_BLOCK[w]; })) return false;
+    if (nExtra.length && mw.length <= 2 && nw.length <= 3 && nExtra.some(function (w) { return PRODUCT_WORDS[w]; })) return false;
+    if (!extra.length) return true;
+    if (extra.some(function (w) { return PRODUCT_WORDS[w] && nw.indexOf(w) < 0; }) && nw.length <= 3) return false;   /* red wine is not red wine stock pot */
+    if (nw.length === 1 && extra.some(function (w) { return MODIFIER_BLOCK[w]; })) return false;   /* butter is not peanut butter */
+    return true;
+  }
+  /* match(items, name, ctx) -> { items, tier }
+     ctx: { aliases: {normName: itemName}, noMatch: {normName: [normItemName]}, pool: 'kitchen'|'box'|'any', isBox(item), isSpice(item) }
+     tier says how the best match was found, so the app can explain it and a later phase can ask when it is only 'words':
+       'link'  a Match stock link the user saved   'exact'  same canonical name, listed std name or Also called   'words'  whole-word overlap (guarded) */
+  function match(items, name, ctx) {
+    ctx = ctx || {};
+    var n = norm(name); if (!n) return { items: [], tier: 'none' };
+    var kn = key(name), pool = ctx.pool || 'kitchen', isBox = ctx.isBox || function () { return false; };
+    var nm = ((ctx.noMatch || {})[n] || []);
+    var list = items.filter(function (i) {
+      var inPool = pool === 'any' ? true : pool === 'box' ? isBox(i) : !isBox(i);
+      return inPool && i.kind !== 'leftover' && i.kind !== 'pet' && num(i.qty) > 0 && nm.indexOf(norm(i.name)) < 0;
+    });
+    var al = (ctx.aliases || {})[n];
+    if (al) { var am = list.filter(function (i) { return norm(i.name) === norm(al); }); if (am.length) return { items: am.sort(fifoSort), tier: 'link' }; }
+    var exact = list.filter(function (i) { return key(i.name) === kn || (i.std && key(i.std) === kn) || (i.aka || []).some(function (a) { return key(a) === kn; }); });
+    if (exact.length) return { items: exact.sort(fifoSort), tier: 'exact' };
+    var words = n.split(' ').filter(function (w) { return w.length > 2; });
+    var part = list.filter(function (i) { var m = norm(i.name); return (hasW(m, n) || hasW(n, m) || (words.length && words.every(function (w) { return hasW(m, w); }))) && partialOK(n, i, ctx); });
+    return { items: part.sort(fifoSort), tier: part.length ? 'words' : 'none' };
+  }
+  /* alloc(lots, qty, unit, opts): take qty (in unit) from lots, oldest first, across as many lots as needed.
+     opts.pin = id of a lot to use first (the user chose a pack). Returns { allocs, short, skipped } where short is what could not be found (in unit)
+     and skipped are lots whose unit cannot be converted to unit. Does not change the lots: caller passes working copies if it chains lines. */
+  function alloc(lots, qty, unit, opts) {
+    opts = opts || {};
+    var rest = num(qty), allocs = [], skipped = [];
+    var order = lots.slice().sort(function (a, b) {
+      if (opts.pin) { if (a.id === opts.pin && b.id !== opts.pin) return -1; if (b.id === opts.pin && a.id !== opts.pin) return 1; }
+      return fifoSort(a, b);
+    });
+    order.forEach(function (lot) {
+      if (rest <= 1e-9) return;
+      if (!(num(lot.qty) > 0)) return;
+      var have = itemAmountAs(lot, unit), conv = true;
+      if (have == null) {
+        /* units that cannot be converted (recipe says grams, the pack is counted): only for a pack the user chose, counted one for one, and flagged */
+        if (opts.assume11 && opts.pin === lot.id) { have = num(lot.qty); conv = false; } else { skipped.push(lot.id); return; }
+      }
+      var take = Math.min(rest, have), inLot = conv ? itemQtyIn(lot, take, unit) : take;
+      var before = r3(num(lot.qty)), after = r3(Math.max(0, before - inLot));
+      allocs.push({ itemId: lot.id, name: lot.name, brand: lot.brand || '', loc: lot.loc || '', before: before, after: after, taken: r3(before - after), qty: r3(take), unit: unit || '', assumed: !conv });
+      rest -= take;
+    });
+    return { allocs: allocs, short: rest > 1e-9 ? r3(rest) : 0, skipped: skipped };
+  }
+  /* buildTx(spec, lotsFor): spec { id, type, at, ref, lines:[{ name, qty, unit, pin }] }; lotsFor(line) gives the lots the line may use.
+     Lines that use the same lot are chained on one working copy, so the second line sees what the first left. */
+  function buildTx(spec, lotsFor) {
+    var work = {}, short = [];
+    var lines = spec.lines.map(function (ln) {
+      var lots = (lotsFor(ln) || []).map(function (l) { return work[l.id] || (work[l.id] = JSON.parse(JSON.stringify(l))); });
+      var a = alloc(lots, ln.qty, ln.unit, { pin: ln.pin, assume11: true });
+      a.allocs.forEach(function (x) { work[x.itemId].qty = x.after; });
+      if (a.short) short.push({ name: ln.name, short: a.short, unit: ln.unit || '' });
+      return { name: ln.name, qty: num(ln.qty), unit: ln.unit || '', allocs: a.allocs, short: a.short, skipped: a.skipped };
+    });
+    return { tx: { id: spec.id, type: spec.type, at: spec.at, ref: spec.ref || '', lines: lines, status: 'pending', applied: {}, v: 1 }, short: short };
+  }
+  /* applyTx(tx, ad): make the stock changes once. ad = { getTx(id), putTx(tx), getLot(id), setLot(lot, newQty, alloc) , restoreLot?(snap) }.
+     Safe to call again: a finished transaction is left alone; an unfinished one carries on where it stopped (a lot already at its "after" quantity counts as done). */
+  function applyTx(tx, ad) {
+    var ex = ad.getTx(tx.id);
+    if (ex && ex.status === 'done') return { tx: ex, already: true };
+    var t = JSON.parse(JSON.stringify(ex || tx));
+    t.applied = t.applied || {}; t.status = 'pending';
+    ad.putTx(t);   /* the intention is saved before any stock moves */
+    t.lines.forEach(function (ln, li) {
+      ln.allocs.forEach(function (a) {
+        var k = li + ':' + a.itemId; if (t.applied[k] || !(a.taken > 0)) { t.applied[k] = 1; return; }
+        var cur = ad.getLot(a.itemId);
+        if (!cur) { a.missing = true; t.applied[k] = 1; return; }
+        if (r3(num(cur.qty)) === a.after && a.after !== a.before) { t.applied[k] = 1; return; }   /* done before a crash or retry */
+        var snap = JSON.parse(JSON.stringify(cur));
+        var res = ad.setLot(cur, r3(Math.max(0, num(cur.qty) - a.taken)), a);
+        if (res && res.removed) a.snap = snap;   /* a used-up fresh lot left the list: keep it so a correction can bring it back */
+        t.applied[k] = 1;
+      });
+    });
+    t.status = 'done';
+    ad.putTx(t);
+    return { tx: t, already: false };
+  }
+  /* reverseTx(origId, ad): put back exactly what a done transaction took, once. */
+  function reverseTx(origId, ad) {
+    var rid = 'tx_rev_' + String(origId).replace(/^tx_/, '');
+    var ex = ad.getTx(rid); if (ex && ex.status === 'done') return { already: true };
+    var o = ad.getTx(origId); if (!o || o.status !== 'done') return { missing: true };
+    o.lines.forEach(function (ln) {
+      ln.allocs.forEach(function (a) {
+        if (!(a.taken > 0) || a.missing) return;
+        var cur = ad.getLot(a.itemId);
+        if (cur) ad.setLot(cur, r3(num(cur.qty) + a.taken), a, true);
+        else if (a.snap && ad.restoreLot) ad.restoreLot(a.snap, r3(a.taken));
+      });
+    });
+    ad.putTx({ id: rid, type: 'reverse', of: origId, at: o.at, status: 'done', lines: [], v: 1 });
+    return { already: false };
+  }
+  /* recipe scaling: quantity needed for `made` portions of a recipe written for r.servings */
+  function scale(r, made) { var s = num(r.servings) || num(made) || 1; return (num(made) || s) / s; }
+  return { key: key, fifoSort: fifoSort, match: match, alloc: alloc, buildTx: buildTx, applyTx: applyTx, reverseTx: reverseTx, scale: scale, r3: r3 };
+})();
+
 /* ═══════════ who is signed in ═══════════ */
 function me() {
   try { var id = window.PalSync && PalSync.getUserId && PalSync.getUserId(); var u = id && window.PAL_CONFIG && PAL_CONFIG.KNOWN_USERS[id]; if (u) return u.key; } catch (e) {}
@@ -430,9 +566,8 @@ function pull() {
     .then(function () { pulling = null; });
   return pulling;
 }
-function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { pullTrips(); } catch (e) {} try { logMealsToGym(); } catch (e) { slog('Gym log: ' + e.message); } try { publishCard(); } catch (e) {} }
+function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { pullTrips(); } catch (e) {} try { publishCard(); } catch (e) {} }
 
-/* Cooked meals → Gym Tracker. Each person's own session writes their own Gym entry (Gym tables are private to each person). */
 /* ═══════════ food & drink log: log_<id> {date, who, kind food|drink, meal, name, recipeId, itemId, portions, kcal, protein, volumeMl (totals), out, needsRecipe, used[], gymLogged} ═══════════ */
 function logsFor(who, date) { return all('log').filter(function (l) { return l.who === who && l.date === date; }).sort(function (a, b) { return String(a.at || '') < String(b.at || '') ? -1 : 1; }); }
 /* v1.14 pets: dog food is stock with kind 'pet'; each feed tick takes that pet's serving off it */
@@ -442,9 +577,9 @@ function petPerDay() { return (settings().pets || []).reduce(function (s, p) { r
 /* v1.30 (LAR-039): dog food comes off by itself. Each finished day (after settings.petAutoDone) any breakfast / dinner not ticked is fed automatically from the pet food stock,
    oldest first, and recorded in that day's feed_ record as auto. Ticking on the day still works as before. */
 function petFeedOne(f, key, pt) {
-  var need = num(pt.g), took = [];
-  petFood().forEach(function (it) { if (need <= 0) return; var have = itemAmountAs(it, 'g'); if (!have) return; var g = Math.min(need, have), c = clone(it); c.qty = round1(Math.max(0, num(c.qty) - itemQtyIn(c, g, 'g'))); put(c); took.push({ itemId: it.id, g: g }); need -= g; });
-  f.ticks[key] = { g: num(pt.g), at: nowISO(), took: took, auto: true };
+  f.gen = f.gen || {}; var n = f.gen[key] || 0;
+  var r = runTx({ id: 'tx_pet_' + f.date + '_' + key + (n ? '_' + n : ''), type: 'pet', at: nowISO(), ref: f.id, lines: [{ name: pt.name || pt.id, qty: num(pt.g), unit: 'g' }] }, function () { return petFood(); });
+  f.ticks[key] = { g: num(pt.g), at: nowISO(), tx: r.tx.id, took: txUsed(r.tx).map(function (u) { return { itemId: u.itemId, g: u.qty }; }), auto: true };
 }
 function petAutoFeed() {
   var st = settings(), pets = st.pets || []; if (!pets.length || st.petAuto === false) return;
@@ -461,30 +596,6 @@ function petAutoFeed() {
 }
 function petDaysLeft() { var d = petPerDay(); return d ? petGrams() / d : Infinity; }
 function intakeTotals(who, date) { var t = { kcal: 0, protein: 0, ml: 0 }; logsFor(who, date).forEach(function (l) { t.kcal += num(l.kcal); t.protein += num(l.protein); t.ml += num(l.volumeMl); }); return t; }
-function gymMeal(m) { return m === 'breakfast' || m === 'lunch' || m === 'dinner' ? m : 'other'; }
-function logMealsToGym() {
-  if (!window.PalSync || !PalSync.hasSession()) return;
-  var who = me(), lim = addDays(todayStr(), -3);
-  all('log').forEach(function (l) {   // the log is the source; each person's entries go to their own Gym Tracker from their own session
-    if (l.who !== who || !l.date || l.date < lim || l.gymLogged) return;
-    var ts = nowISO(), drink = l.kind === 'drink', eid = (drink ? 'water_larder_' : 'meal_larder_') + l.id.replace(/^log_/, '');
-    var entry = drink ? { id: eid, date: l.date, name: l.name, count: 1, volumeMl: Math.round(num(l.volumeMl)), calories: Math.round(num(l.kcal)), protein: Math.round(num(l.protein)), createdAt: ts, updatedAt: ts, source: 'larder' }
-      : { id: eid, date: l.date, meal: gymMeal(l.meal), count: 1, calories: Math.round(num(l.kcal)), protein: Math.round(num(l.protein)), mealName: l.name, volumeMl: Math.round(num(l.volumeMl)), createdAt: ts, updatedAt: ts, source: 'larder' };
-    window.PalSync.table(drink ? 'gym_water_entries' : 'gym_nutrition_entries').upsert(eid, entry).then(function () { var ll = clone(get(l.id) || l); ll.gymLogged = ts; put(ll); }, function (e) { slog('Gym Tracker log failed: ' + ((e && e.status) || '')); });
-  });
-  all('cook').forEach(function (c) {
-    if (c.logged) return;   // v1.06+: cooked meals are logged per person in the log instead
-    if (!c.date || c.date < lim) return;
-    if ((c.eaters || []).indexOf(who) < 0) return;
-    if (c.gymLogged && c.gymLogged[who]) return;
-    if (c.noGym) return;
-    var ts = nowISO(), eid = 'meal_larder_' + c.id.replace(/^cook_/, '');
-    var entry = { id: eid, date: c.date, meal: gymMeal(c.meal || 'dinner'), count: 1, calories: Math.round(num(c.kcal)), protein: Math.round(num(c.protein)), mealName: c.name || 'Meal', volumeMl: 0, createdAt: ts, updatedAt: ts, source: 'larder' };
-    window.PalSync.table('gym_nutrition_entries').upsert(eid, entry).then(function () {
-      var cc = clone(get(c.id) || c); cc.gymLogged = cc.gymLogged || {}; cc.gymLogged[who] = ts; put(cc); slog('Logged ' + entry.mealName + ' in Gym Tracker');
-    }, function (e) { slog('Gym Tracker log failed: ' + ((e && e.status) || '')); });
-  });
-}
 
 /* ═══════════ derived figures ═══════════ */
 function isBox(loc) { return locType(loc) === 'box'; }
@@ -732,33 +843,16 @@ function closeHtml(name, act, extra) {
 }
 function matchedTo(name) { var a = (settings().aliases || {}); return a[norm(name)] || ''; }
 var STOCK_MODE = 'kitchen';   /* v1.32: 'box' makes matching look at the emergency boxes only (for the emergency-recipe count) */
+function matchCtx(pool) {
+  var st = settings();
+  return { aliases: st.aliases || {}, noMatch: st.noMatch || {}, pool: pool, isBox: function (i) { return isBox(i.loc); }, isSpice: function (i) { return locType(i.loc) === 'spice' || i.loc === 'spices'; } };
+}
+/* v1.50: matching lives in LC.match (pure, tested). Same call as before: the kitchen, or with {boxes:true} the kitchen and the emergency boxes. */
 function matchStock(name, opts) {
-  var n = norm(name); if (!n) return [];
-  var withBoxes = opts && opts.boxes;
-  var nm = (settings().noMatch || {})[n] || [];   /* v1.22: links Pete has taken off ("not the same thing") */
-  var list = all('item').filter(function (i) { return (withBoxes || (STOCK_MODE === 'box' ? isBox(i.loc) : !isBox(i.loc))) && i.kind !== 'leftover' && i.kind !== 'pet' && num(i.qty) > 0 && nm.indexOf(norm(i.name)) < 0; });
-  var al = matchedTo(name);   // v1.13: "Match stock" — a recipe's name for something kept under another name
-  if (al) { var am = list.filter(function (i) { return norm(i.name) === norm(al); }); if (am.length) return am.sort(byUseBy); }
-  var exact = list.filter(function (i) { return norm(i.name) === n || (i.std && norm(i.std) === n) || (i.aka || []).some(function (a) { return norm(a) === n; }); });   /* v1.28: std = the recipe name this product counts as */   // v1.15: aka = names recipes use for it
-  if (exact.length) return exact.sort(byUseBy);
-  var words = n.split(' ').filter(function (w) { return w.length > 2; });
-  /* v1.25 (LAR-034): whole-word matching only (Sage is not in sausages, Apple is not in pineapple), and the guards in partialOK, from the "Not the same" reports */
-  var part = list.filter(function (i) { var m = norm(i.name); return (hasWords(m, n) || hasWords(n, m) || (words.length && words.every(function (w) { return hasWords(m, w); }))) && partialOK(n, i); });
-  return part.sort(byUseBy);
+  var pool = opts && opts.boxes ? 'any' : STOCK_MODE === 'box' ? 'box' : 'kitchen';
+  return LC.match(all('item'), name, matchCtx(pool)).items;
 }
 function hasWords(hay, needle) { return needle && (' ' + hay + ' ').indexOf(' ' + needle + ' ') >= 0; }
-var PRODUCT_WORDS = { of: 1, stock: 1, pot: 1, soup: 1, beans: 1, bean: 1, vinegar: 1, sauce: 1, paste: 1, cube: 1, cubes: 1, powder: 1, granules: 1, chunks: 1, steaks: 1, burger: 1, gherkin: 1, cider: 1, juice: 1, jam: 1, flavour: 1, flavoured: 1, crisps: 1, biscuits: 1, cake: 1, pie: 1, ice: 1, pudding: 1 };
-var MODIFIER_BLOCK = { peanut: 1, almond: 1, cashew: 1, nut: 1, chocolate: 1, coconut: 1, cocoa: 1, apple: 1, lemon: 1, garlic: 1, cream: 1 };
-/* a looser (partial) name match is allowed unless it changes the product */
-function partialOK(n, i) {
-  var m = norm(i.name), nw = n.split(' '), mw = m.split(' ');
-  if (/\bfresh\b/.test(n) && !/\bfresh\b/.test(m) && (locType(i.loc) === 'spice' || i.loc === 'spices' || /\b(dried|ground|powder|granules)\b/.test(String(i.name).toLowerCase()))) return false;   /* fresh herbs are not the dried jar */
-  var extra = mw.filter(function (w) { return nw.indexOf(w) < 0; });
-  if (!extra.length) return true;
-  if (extra.some(function (w) { return PRODUCT_WORDS[w] && nw.indexOf(w) < 0; }) && nw.length <= 3) return false;   /* red wine is not red wine stock pot */
-  if (nw.length === 1 && extra.some(function (w) { return MODIFIER_BLOCK[w]; })) return false;   /* butter is not peanut butter */
-  return true;
-}
 /* one row per pack: the same thing from two brands is two rows. Label: "Pasta · Napolina" */
 function itemLabel(i) { return i ? i.name + (i.brand ? ' · ' + i.brand : '') : ''; }
 function packOpt(i) { var d = i.useBy || i.bestBefore; return (i.brand || 'No brand') + ' · ' + fmtQty(i.qty, i.unit) + ' · ' + locName(i.loc) + (d ? ' · ' + (i.useBy ? 'use by ' : 'best by ') + fmtD(d) : ''); }
@@ -1842,12 +1936,13 @@ function cookedSheet(s) {
   if (!s.form) {
     var made = num(x.make) || (r ? num(r.servings) : 2) || 2;
     s.form = { made: made, eaten: 2, eaters: { pete: true, lex: true }, freeze: num(x.freeze) || 0, used: [] };
+    s.txKey = s.free ? 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) : s.date + '_' + s.meal + '_' + s.i + '_' + (x.recipeId || x.leftoverOf || 'meal');   // fixed for a planned slot, so a second device or a retry finds the same transaction
     if (r) {
       var scale = made / (num(r.servings) || made);
       (r.ingredients || []).forEach(function (g, gi) {
         if (g.pantry) return;
-        var need = num(g.qty) * scale, st = matchStock(g.name)[0] || matchStock(g.name, { boxes: true })[0];
-        s.form.used.push({ gi: gi, name: g.name, qty: round1(need), unit: g.unit || '', itemId: st ? st.id : '', on: !!st });
+        var need = num(g.qty) * scale, st = matchStock(g.name)[0], boxOnly = !st && matchStock(g.name, { boxes: true }).some(function (i) { return isBox(i.loc); });   // v1.50: never the emergency box unless the user picks a box pack
+        s.form.used.push({ gi: gi, name: g.name, qty: round1(need), unit: g.unit || '', itemId: st ? st.id : '', on: !!st, boxOnly: boxOnly });
       });
     }
   }
@@ -1865,21 +1960,20 @@ function cookedSheet(s) {
     f.used.forEach(function (u, k) {
       var it = u.itemId && get(u.itemId);
       var after = it ? fmtQty(Math.max(0, num(it.qty) - (itemQtyIn(it, u.qty, u.unit) != null ? itemQtyIn(it, u.qty, u.unit) : num(u.qty))), it.unit) : '';
-      h += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (u.on ? ' on' : '') + '" role="checkbox" aria-checked="' + u.on + '" aria-label="Take ' + esc(u.name) + ' from stock" data-act="ckUse" data-k="' + k + '"' + (it ? '' : ' disabled') + '>' + (u.on ? TICK_SVG : '') + '</button><span>' + esc(u.name) + '<div class="mut small">' + (it ? esc(fmtQty(it.qty, it.unit)) + ' → ' + esc(after) : 'not in stock') + '</div>' + packPick(u, k) + '</span></span><span style="display:flex;gap:4px;align-items:center"><input type="number" inputmode="decimal" aria-label="Amount of ' + esc(u.name) + '" data-ck="' + k + '" value="' + esc(u.qty) + '" style="width:76px;min-height:36px"><span class="small">' + esc(u.unit) + '</span></span></div>';
+      h += '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><button class="tick' + (u.on ? ' on' : '') + '" role="checkbox" aria-checked="' + u.on + '" aria-label="Take ' + esc(u.name) + ' from stock" data-act="ckUse" data-k="' + k + '"' + (it ? '' : ' disabled') + '>' + (u.on ? TICK_SVG : '') + '</button><span>' + esc(u.name) + '<div class="mut small">' + (it ? esc(fmtQty(it.qty, it.unit)) + ' → ' + esc(after) : (u.boxOnly ? 'only in an emergency box: pick a pack to use it' : 'not in stock')) + '</div>' + packPick(u, k) + '</span></span><span style="display:flex;gap:4px;align-items:center"><input type="number" inputmode="decimal" aria-label="Amount of ' + esc(u.name) + '" data-ck="' + k + '" value="' + esc(u.qty) + '" style="width:76px;min-height:36px"><span class="small">' + esc(u.unit) + '</span></span></div>';
     });
   }
-  var kc = r ? num(r.kcal) : num(x.kcal), pr = r ? num(r.protein) : num(x.protein);
-  h += '<p class="lbl" style="margin-top:14px">Log to Gym Tracker</p>';
+  h += '<p class="lbl" style="margin-top:14px">Food log</p>';
   ['pete'].forEach(function (w) { h += '<div class="row"><span>' + 'Pete' + ' · ' + (s.meal || 'dinner') + '</span><button class="tick' + (f.eaters[w] ? ' on' : '') + '" role="checkbox" aria-checked="' + !!f.eaters[w] + '" aria-label="Log for ' + w + '" data-act="ckEater" data-who="' + w + '">' + (f.eaters[w] ? TICK_SVG : '') + '</button></div>'; });
-  h += '<p class="mut small">Logged to Pete\u2019s tracker (and his Gym Tracker). Stock comes off for everyone who ate.</p>';
+  h += '<p class="mut small">Stock comes off for everyone who ate.</p>';
   h += '<button class="btn" style="width:100%;margin-top:12px" data-act="confirmCooked">Confirm and update stock</button>';
   h += '<p class="mut small" style="text-align:center">Or tell Claude in chat, e.g. "we had the ' + esc(recipeName(x).toLowerCase()) + ', 2 left for lunch".</p>';
   return h;
 }
 function packPick(u, k) {   // more than one pack of this ingredient (two brands, or kitchen and a box): ask which one
   var c = matchStock(u.name), bx = matchStock(u.name, { boxes: true }).filter(function (i) { return isBox(i.loc); });
-  c = c.concat(bx); if (c.length < 2) return '';
-  return '<select data-ckfrom="' + k + '" aria-label="Which pack of ' + esc(u.name) + '" style="margin-top:4px;min-height:34px;font-size:13px;max-width:100%">' + c.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === u.itemId ? ' selected' : '') + '>' + esc(packOpt(i)) + '</option>'; }).join('') + '</select>';
+  c = c.concat(bx); if (c.length < 2 && !u.boxOnly) return '';
+  return '<select data-ckfrom="' + k + '" aria-label="Which pack of ' + esc(u.name) + '" style="margin-top:4px;min-height:34px;font-size:13px;max-width:100%">' + (u.boxOnly ? '<option value="">Do not use a box pack</option>' : '') + c.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === u.itemId ? ' selected' : '') + '>' + esc(packOpt(i)) + '</option>'; }).join('') + '</select>';
 }
 function leftoverItemFor(recipeId) { return all('item').filter(function (i) { return i.kind === 'leftover' && (i.recipeId === recipeId || i.id === recipeId) && num(i.qty) > 0; }).sort(byUseBy)[0] || null; }
 function readCookedForm() {
@@ -1890,32 +1984,79 @@ function readCookedForm() {
   document.querySelectorAll('[data-ck]').forEach(function (e) { var u = f.used[+e.getAttribute('data-ck')]; if (u) u.qty = num(e.value); });
   document.querySelectorAll('[data-ckfrom]').forEach(function (e) { var u = f.used[+e.getAttribute('data-ckfrom')]; if (u) u.itemId = e.value; });
 }
-function takeFrom(item, qty, unit) {
-  var it = clone(item), q0 = itemQtyIn(it, qty, unit), q = q0 != null ? q0 : num(qty);
-  it.qty = round1(Math.max(0, num(it.qty) - q)); it.usesSinceCheck = num(it.usesSinceCheck) + 1;
-  if (it.qty > 0 && !isBox(it.loc) && (/^(g|kg|ml|l)$/i.test(it.unit || '') || Math.round(it.qty) !== it.qty)) markOpened(it);   // weighed packs, or a part-used tin / jar
-  if (it.qty <= 0 && !num(it.keepMin) && !isBox(it.loc) && locType(it.loc) !== 'cupboard') { del(it.id); return; }   // fresh things that are used up leave the list; staples stay at 0 so they show as running low
-  put(it);
+/* ═══════════ stock transactions: the one place stock comes off (v1.50) ═══════════
+   Cooking, logging food or drink, eating leftovers and dog food all go through runTx. A transaction has a stable id, is saved as pending before any pack changes,
+   and is marked done after: a repeat click, refresh, second device or sync retry finds the done record and changes nothing. Record: tx_<type>_<key> in pal_larder
+   { id, type, at, ref, lines:[{ name, qty, unit, allocs:[{ itemId, before, after, taken, qty, unit, assumed }], short }], status: pending|done, applied, v:1 } */
+var liveAd = {
+  getTx: function (id) { return get(id); },
+  putTx: function (t) { put(t); },
+  getLot: function (id) { return get(id); },
+  setLot: function (cur, newQty, a, restore) {
+    var it = clone(cur); it.qty = newQty;
+    if (restore) { put(it); return {}; }
+    it.usesSinceCheck = num(it.usesSinceCheck) + 1;
+    if (it.qty > 0 && !isBox(it.loc) && (/^(g|kg|ml|l)$/i.test(it.unit || '') || Math.round(it.qty) !== it.qty)) markOpened(it);   // weighed packs, or a part-used tin / jar
+    if (it.qty <= 0 && !num(it.keepMin) && !isBox(it.loc) && locType(it.loc) !== 'cupboard') { del(it.id); return { removed: true }; }   // fresh things that are used up leave the list; staples stay at 0 so they show as running low
+    put(it); return {};
+  },
+  restoreLot: function (snap, q) { var it = clone(snap); delete it._deleted; it.qty = q; put(it); }
+};
+/* the lots a line may use: kitchen stock that matches the name (never the boxes), plus the pack the user chose, whatever it is */
+function txLots(ln) {
+  var lots = matchStock(ln.name), pin = ln.pin && get(ln.pin);
+  if (pin && !lots.some(function (l) { return l.id === pin.id; })) lots.push(pin);
+  return lots;
 }
+function runTx(spec, lotsFor) {
+  var ex = get(spec.id);
+  if (ex && ex.status === 'done') return { tx: ex, already: true, short: [] };
+  var b = ex && ex.status === 'pending' ? { tx: ex, short: [] } : LC.buildTx(spec, lotsFor || txLots);
+  var r = LC.applyTx(b.tx, liveAd);
+  return { tx: r.tx, already: r.already, short: b.short };
+}
+function txUsed(tx) {   // the same shape the log and cook records have always kept: [{ itemId, name, brand, loc, qty, unit }]
+  var out = []; (tx && tx.lines || []).forEach(function (ln) { ln.allocs.forEach(function (a) { if (a.taken > 0) out.push({ itemId: a.itemId, name: ln.name, brand: a.brand || '', loc: a.loc || '', qty: a.qty, unit: a.unit, assumed: !!a.assumed }); }); }); return out;
+}
+function txShortText(short) { return short.map(function (x) { return x.name + ' (short ' + fmtQty(x.short, x.unit) + ')'; }).join(', '); }
+/* a transaction is only "saved" once its records have reached the cloud: say so plainly when they have not */
+function syncCheck() {
+  if (!window.PalSync || !PalSync.hasSession()) return;
+  Promise.all(Object.keys(store.pending).map(pushOne)).then(function () { if (Object.keys(store.pending).length) toast('Saved on this device. Not synced yet, it will send when you are connected.'); });
+}
+function lineFromUse(u) { return { name: u.name, qty: u.qty, unit: u.unit || '', pin: u.itemId || '' }; }
+
 function confirmCooked() {
   readCookedForm();
   var s = ui.sheet, f = s.form, p = clone(planFor(s.date)), x = s.free ? s.x : (p.meals[s.meal] || [])[s.i];
   var r = x.recipeId && !x.leftoverOf ? get(x.recipeId) : null, set = settings();
-  f.used.forEach(function (u) { if (u.on && u.itemId && get(u.itemId)) takeFrom(get(u.itemId), u.qty, u.unit); });
-  if (x.leftoverOf) { var lo = leftoverItemFor(x.leftoverOf); if (lo) takeFrom(lo, f.eaten, 'portion'); }
+  var sfx = s.txKey, cookId = 'cook_' + sfx, txId = 'tx_' + (x.leftoverOf ? 'eat' : 'cook') + '_' + sfx;
+  if (get(cookId)) { closeSheet(); render(); toast('Already recorded'); return; }   // a repeat click or a second device: nothing is done twice
+  if (s.busy) return;
+  var lines = f.used.filter(function (u) { return u.on && u.itemId && get(u.itemId); }).map(lineFromUse);
+  if (x.leftoverOf) { var lo = leftoverItemFor(x.leftoverOf); if (lo && num(f.eaten) > 0) lines.push({ name: lo.name, qty: f.eaten, unit: 'portion', pin: lo.id }); }
+  var spec = { id: txId, type: x.leftoverOf ? 'eat' : 'cook', at: nowISO(), ref: recipeName(x), lines: lines };
+  var prev = lines.length && !get(txId) ? LC.buildTx(spec, txLots) : null;
+  if (prev && prev.short.length && !s.shortOk) {   // the kitchen is short: say so, and let the user decide (the emergency boxes are never used unless a pack was chosen)
+    var go = function () { s.shortOk = true; confirmCooked(); };
+    try { PalUI.confirm({ title: 'Short of some ingredients', message: txShortText(prev.short) + '. Take what is in the kitchen and carry on?', okLabel: 'Carry on' }).then(function (ok) { if (ok) go(); }); } catch (e) { go(); }
+    return;
+  }
+  s.busy = true;
+  var tr = lines.length ? runTx(spec, txLots) : null, used = tr ? txUsed(tr.tx) : [];
   var left = r || !x.leftoverOf ? Math.max(0, f.made - f.eaten) : 0;
   if (left && r) {
     var fr = Math.max(0, left - f.freeze), fz = Math.min(left, f.freeze), st = r.storage || {};
-    if (fr) put({ id: uidK('item'), name: r.name, qty: fr, unit: 'portion', loc: firstLoc('fridge'), kind: 'leftover', recipeId: r.id, useBy: addDays(s.date, st.fridgeDays || set.fridgeDays || 3), kcalPerUnit: num(r.kcal), proteinPerUnit: num(r.protein), madeOn: s.date });
-    if (fz && st.freezes !== false) put({ id: uidK('item'), name: r.name, qty: fz, unit: 'portion', loc: firstLoc('freezer'), kind: 'leftover', recipeId: r.id, useBy: addDays(s.date, 30 * (st.freezerMonths || 3)), kcalPerUnit: num(r.kcal), proteinPerUnit: num(r.protein), madeOn: s.date, frozenOn: s.date });
+    var idFr = 'item_lo_' + sfx + '_fr', idFz = 'item_lo_' + sfx + '_fz';   // fixed ids: a retry rewrites nothing and never adds a second leftover
+    if (fr && !store.recs[idFr]) put({ id: idFr, name: r.name, qty: fr, unit: 'portion', loc: firstLoc('fridge'), kind: 'leftover', recipeId: r.id, useBy: addDays(s.date, st.fridgeDays || set.fridgeDays || 3), madeOn: s.date, txId: txId });
+    if (fz && st.freezes !== false && !store.recs[idFz]) put({ id: idFz, name: r.name, qty: fz, unit: 'portion', loc: firstLoc('freezer'), kind: 'leftover', recipeId: r.id, useBy: addDays(s.date, 30 * (st.freezerMonths || 3)), madeOn: s.date, frozenOn: s.date, txId: txId });
   }
-  var eaters = ['pete'].filter(function (w) { return f.eaters[w]; });   // v1.14: Pete's tracker only
-  var per = r || x.leftoverOf ? 1 : 1, eachK = r ? num(r.kcal) : num(x.kcal), eachP = r ? num(r.protein) : num(x.protein);
-  eaters.forEach(function (w) { put({ id: uidK('log'), date: s.date, at: nowISO(), who: w, kind: 'food', meal: s.meal || 'dinner', name: recipeName(x) + (x.leftoverOf ? ' (leftovers)' : ''), recipeId: x.recipeId || '', portions: per, kcal: eachK * per, protein: eachP * per, volumeMl: 0, out: !!x.out, needsRecipe: !r && !x.leftoverOf && !x.out }); });
-  put({ id: uidK('cook'), logged: true, date: s.date, meal: s.meal || 'dinner', recipeId: x.recipeId || x.leftoverOf || '', name: recipeName(x) + (x.leftoverOf ? ' (leftovers)' : ''), made: r ? f.made : 0, eaten: f.eaten, leftovers: left, eaters: eaters, kcal: r ? num(r.kcal) : num(x.kcal), protein: r ? num(r.protein) : num(x.protein), used: f.used.filter(function (u) { return u.on && u.itemId; }).map(function (u) { var it = get(u.itemId); return { itemId: u.itemId, name: u.name, brand: it && it.brand || '', loc: it && it.loc || '', qty: u.qty, unit: u.unit }; }), gymLogged: {} });
+  var eaters = ['pete'].filter(function (w) { return f.eaters[w]; });   // v1.14: Pete's food log only
+  eaters.forEach(function (w) { var lid = 'log_' + sfx + '_' + w; if (!store.recs[lid]) put({ id: lid, date: s.date, at: nowISO(), who: w, kind: 'food', meal: s.meal || 'dinner', name: recipeName(x) + (x.leftoverOf ? ' (leftovers)' : ''), recipeId: x.recipeId || '', portions: 1, volumeMl: 0, out: !!x.out, needsRecipe: !r && !x.leftoverOf && !x.out, txId: txId }); });
   if (!s.free && p.meals[s.meal] && p.meals[s.meal][s.i]) { p.meals[s.meal][s.i].cooked = true; put(p); }
-  if (r) { var rr = clone(r); rr.lastCooked = s.date; rr.timesCooked = (num(rr.timesCooked) || 0) + 1; put(rr); }
-  closeSheet(); render(); try { logMealsToGym(); } catch (e) {} publishCard();
+  if (r) { var rr = clone(get(r.id) || r); if (rr.lastCookKey !== sfx) { rr.lastCookKey = sfx; rr.lastCooked = s.date; rr.timesCooked = (num(rr.timesCooked) || 0) + 1; put(rr); } }
+  put({ id: cookId, logged: true, status: 'done', txId: lines.length ? txId : '', date: s.date, meal: s.meal || 'dinner', recipeId: x.recipeId || x.leftoverOf || '', name: recipeName(x) + (x.leftoverOf ? ' (leftovers)' : ''), made: r ? f.made : 0, eaten: f.eaten, leftovers: left, eaters: eaters, used: used });   // written last: its presence means everything above happened
+  closeSheet(); render(); publishCard(); syncCheck();
   toast(r ? 'Stock updated' + (left ? ', ' + left + ' left over' : '') : 'Logged');
   if (r && r.status === 'untested') setTimeout(function () { toast('First time cooking this: tell Claude how it went'); }, 3400);
 }
@@ -2063,33 +2204,37 @@ ACT.logSave = function () {
   var s = ui.sheet, p = s.pick; if (!p) return;
   var n = num(val('lgN')) || 1, kc = num(val('lgK')), pr = num(val('lgP')), ml = s.kind === 'drink' ? num(val('lgMl')) : 0, out = document.getElementById('lgOut').checked;
   var eat = (s.who || 'both') === 'both' ? 2 : 1, whoList = ['pete'], grp = uidK('grp'), meal = s.kind === 'drink' ? 'drink' : (val('lgMeal') || guessMeal());   // v1.14: one tracker (Pete); stock comes off for everyone who ate
-  var used = out ? [] : logUses(p, n * eat);
-  used.forEach(function (u) { var it = get(u.itemId); if (it) takeFrom(it, u.qty, u.unit); });
+  s.txKey = s.txKey || uidK('x');   // fixed for this sheet: pressing Save twice is one transaction
+  var txId = 'tx_log_' + s.txKey, us = out ? [] : logUses(p, n * eat), tr = us.length ? runTx({ id: txId, type: 'use', at: nowISO(), ref: p.name, lines: us.map(lineFromUse) }) : null;
+  var used = tr ? txUsed(tr.tx) : [], firstTime = !store.recs['log_' + s.txKey + '_pete'];
   var lo = document.getElementById('lgOpen'); if (lo && lo.checked && p.itemId) { var oi = get(p.itemId); if (oi) { oi = clone(oi); markOpened(oi, s.date, true); put(oi); } }
-  whoList.forEach(function (w) { put({ id: uidK('log'), grp: grp, date: s.date, at: nowISO(), who: w, eat: eat, kind: s.kind, meal: meal, name: p.name, recipeId: p.recipeId || '', itemId: p.itemId || '', portions: n, kcal: kc * n, protein: pr * n, volumeMl: ml * n, out: out, needsRecipe: !!p.free, used: used }); });
-  if (p.recipeId) { var r = clone(get(p.recipeId)); if (r) { r.timesLogged = num(r.timesLogged) + 1; put(r); } }
-  closeSheet(); render(); publishCard(); try { logMealsToGym(); } catch (x) {}
+  whoList.forEach(function (w) { var lid = 'log_' + s.txKey + '_' + w; if (!store.recs[lid]) put({ id: lid, grp: grp, date: s.date, at: nowISO(), who: w, eat: eat, kind: s.kind, meal: meal, name: p.name, recipeId: p.recipeId || '', itemId: p.itemId || '', portions: n, volumeMl: ml * n, out: out, needsRecipe: !!p.free, used: used, txId: tr ? txId : '' }); });
+  if (p.recipeId && firstTime) { var r = clone(get(p.recipeId)); if (r) { r.timesLogged = num(r.timesLogged) + 1; put(r); } }
+  closeSheet(); render(); publishCard(); syncCheck();
   toast('Logged ' + p.name + (used.length ? ' · stock updated' : ''));
 };
 ACT.logQuick = function (e, v) {   // one tap: water, tea, coffee
   var r = get(v);
   if (!r) { openSheet({ type: 'log', kind: 'drink', date: todayStr(), who: 'both', q: v.replace(/^recipe_drink_/, '') }); return; }
-  var used = logUses({ recipeId: r.id }, 2); used.forEach(function (u) { var it = get(u.itemId); if (it) takeFrom(it, u.qty, u.unit); });
-  var grp = uidK('grp'), at = nowISO(); ['pete'].forEach(function (w) { put({ id: uidK('log'), grp: grp, date: todayStr(), at: at, who: w, eat: 2, kind: 'drink', meal: 'drink', name: r.name, recipeId: r.id, portions: 1, kcal: num(r.kcal), protein: num(r.protein), volumeMl: num(r.volumeMl), used: used }); });
-  render(); publishCard(); try { logMealsToGym(); } catch (x) {} toast(r.name + ' × 2 logged' + (used.length ? ' · stock updated' : ''));
+  var us = logUses({ recipeId: r.id }, 2), qid = uidK('x'), txId = 'tx_log_' + qid, tr = us.length ? runTx({ id: txId, type: 'use', at: nowISO(), ref: r.name, lines: us.map(lineFromUse) }) : null, used = tr ? txUsed(tr.tx) : [];
+  var grp = uidK('grp'), at = nowISO(); ['pete'].forEach(function (w) { put({ id: 'log_' + qid + '_' + w, grp: grp, date: todayStr(), at: at, who: w, eat: 2, kind: 'drink', meal: 'drink', name: r.name, recipeId: r.id, portions: 1, volumeMl: num(r.volumeMl), used: used, txId: tr ? txId : '' }); });
+  render(); publishCard(); syncCheck(); toast(r.name + ' × 2 logged' + (used.length ? ' · stock updated' : ''));
 };
-ACT.logDel = function (e, v, el) { var l = get(el.getAttribute('data-id')); if (!l) return; var mates = l.grp ? all('log').filter(function (x) { return x.grp === l.grp && x.id !== l.id; }) : []; mates.forEach(function (x) { del(x.id); }); (l.used || []).forEach(function (u) { var it = get(u.itemId); if (it) { var c = clone(it); c.qty = round1(num(c.qty) + (itemQtyIn(c, u.qty, u.unit) != null ? itemQtyIn(c, u.qty, u.unit) : num(u.qty))); put(c); } }); del(l.id); render(); toast('Removed' + ((l.used || []).length ? ', stock put back' : '') + (l.gymLogged ? '. Remove it in Gym Tracker too' : '')); };
+ACT.logDel = function (e, v, el) { var l = get(el.getAttribute('data-id')); if (!l) return; var mates = l.grp ? all('log').filter(function (x) { return x.grp === l.grp && x.id !== l.id; }) : []; mates.forEach(function (x) { del(x.id); }); if (l.txId) LC.reverseTx(l.txId, liveAd); else (l.used || []).forEach(function (u) { var it = get(u.itemId); if (it) { var c = clone(it); c.qty = round1(num(c.qty) + (itemQtyIn(c, u.qty, u.unit) != null ? itemQtyIn(c, u.qty, u.unit) : num(u.qty))); put(c); } }); del(l.id); render(); toast('Removed' + ((l.used || []).length ? ', stock put back' : '') + (l.gymLogged ? '. Remove it in Gym Tracker too' : '')); };
 ACT.feedTick = function (e, v) {
   var t = todayStr(), f = clone(get('feed_' + t) || { id: 'feed_' + t, date: t, ticks: {} }), pid = v.replace(/_[bd]$/, ''), pt = (settings().pets || []).filter(function (x) { return x.id === pid; })[0]; if (!pt) return;
-  f.ticks = f.ticks || {};
+  f.ticks = f.ticks || {}; f.gen = f.gen || {};
   var was = f.ticks[v];
   if (was) {   // untick: put the food back where it came from
-    (was.took || []).forEach(function (u) { var it = get(u.itemId); if (it) { var c = clone(it); c.qty = round1(num(c.qty) + (itemQtyIn(c, u.g, 'g') != null ? itemQtyIn(c, u.g, 'g') : 0)); put(c); } });
+    if (was.tx) LC.reverseTx(was.tx, liveAd);
+    else (was.took || []).forEach(function (u) { var it = get(u.itemId); if (it) { var c = clone(it); c.qty = round1(num(c.qty) + (itemQtyIn(c, u.g, 'g') != null ? itemQtyIn(c, u.g, 'g') : 0)); put(c); } });
+    f.gen[v] = (f.gen[v] || 0) + 1;   // the next tick is a new transaction
     delete f.ticks[v]; put(f); render(); toast(pt.name + ' unticked, food put back'); return;
   }
-  var need = num(pt.g), took = [];
-  petFood().forEach(function (it) { if (need <= 0) return; var have = itemAmountAs(it, 'g'); if (!have) return; var g = Math.min(need, have), c = clone(it); c.qty = round1(Math.max(0, num(c.qty) - itemQtyIn(c, g, 'g'))); put(c); took.push({ itemId: it.id, g: g }); need -= g; });
-  f.ticks[v] = { g: num(pt.g), at: nowISO(), took: took }; put(f); render(); publishCard();
+  var n = f.gen[v] || 0;
+  var r = runTx({ id: 'tx_pet_' + t + '_' + v + (n ? '_' + n : ''), type: 'pet', at: nowISO(), ref: f.id, lines: [{ name: pt.name || pt.id, qty: num(pt.g), unit: 'g' }] }, function () { return petFood(); });
+  var took = txUsed(r.tx).map(function (u) { return { itemId: u.itemId, g: u.qty }; });
+  f.ticks[v] = { g: num(pt.g), at: nowISO(), tx: r.tx.id, took: took }; put(f); render(); publishCard(); syncCheck();
   var dl = petDaysLeft(); toast(pt.name + ' fed' + (took.length ? ' · ' + fmtN(Math.round(petGrams())) + ' g left' : ' · no dog food in stock') + (dl < 3 ? ' · restock soon' : ''));
 };
 ACT.petShop = function () { var pf = petFood()[0], need = Math.max(0, petPerDay() * 14 - petGrams()); put({ id: uidK('shop'), name: pf ? pf.name + (pf.brand && pf.name.indexOf(pf.brand) < 0 ? ' (' + pf.brand + ')' : '') : 'Dog food', qty: Math.ceil(need / 100) / 10 || 1, unit: 'kg', aisle: 'Other', shop: (pf && pf.shop) || 'Pets At Home', why: 'Dog food for about 2 weeks', ticked: false }); render(); toast('Dog food added to the list'); };
@@ -2327,7 +2472,7 @@ function publishCard() {
   var hasBoxes = all('item').some(function (i) { return isBox(i.loc); });
   var card = {
     built: nowISO(), date: t,
-    tonight: din ? { name: recipeName(din), kcal: Math.round(num(din.kcal)), protein: Math.round(num(din.protein)), cooked: !!din.cooked } : null,
+    tonight: din ? { name: recipeName(din), cooked: !!din.cooked } : null,
     useSoon: us.slice(0, 5).map(function (i) { return { name: i.name, qty: fmtQty(i.qty, i.unit), useBy: i.useBy, off: daysUntil(i.useBy) < 0 }; }),
     useSoonCount: us.length, lowCount: lo.length, low: lo.slice(0, 5).map(function (i) { return i.name; }), toBuy: shop,
     cover: hasBoxes ? { days: Math.floor(c.days), limit: c.limit, food: round1(c.food), water: round1(c.water), fuel: c.fuelDays == null ? null : round1(c.fuelDays) } : null,
@@ -2358,6 +2503,127 @@ function importJSON(text) {
   save(); render(); Object.keys(store.pending).forEach(pushOne); toast(n + ' record(s) restored');
 }
 
+/* ═══════════ LarderTests: console self-test. Run LarderTests.run() in the browser console. Uses sample records and an in-memory store only: it never reads or writes your data. ═══════════ */
+var LarderTests = (function () {
+  function lot(o) { var d = { id: 'item_' + (o.id || o.name.toLowerCase().replace(/\W+/g, '')), kind: 'food', loc: 'cupboard', qty: 1, unit: '' }; for (var k in o) d[k] = o[k]; d.id = o.id ? 'item_' + o.id : d.id; return d; }
+  function eq(a, b, msg) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((msg || 'not equal') + ': got ' + JSON.stringify(a) + ', wanted ' + JSON.stringify(b)); }
+  function ok(c, msg) { if (!c) throw new Error(msg || 'failed'); }
+  var BOXES = { box1: 1 };
+  function ctx(extra) { var c = { pool: 'kitchen', isBox: function (i) { return !!BOXES[i.loc]; }, isSpice: function (i) { return i.loc === 'spices'; } }; for (var k in extra || {}) c[k] = extra[k]; return c; }
+  function names(r) { return r.items.map(function (i) { return i.name; }); }
+  /* an in-memory store with the same adapter shape the app uses */
+  function sandbox(items) {
+    var recs = {}; items.forEach(function (i) { recs[i.id] = JSON.parse(JSON.stringify(i)); });
+    var ad = {
+      recs: recs, puts: 0,
+      getTx: function (id) { var r = recs[id]; return r ? JSON.parse(JSON.stringify(r)) : null; },
+      putTx: function (t) { ad.puts++; recs[t.id] = JSON.parse(JSON.stringify(t)); },
+      getLot: function (id) { return recs[id] && !recs[id]._deleted ? JSON.parse(JSON.stringify(recs[id])) : null; },
+      setLot: function (cur, q) { cur.qty = q; recs[cur.id] = cur; return {}; },
+      restoreLot: function (snap, q) { snap.qty = q; recs[snap.id] = snap; }
+    };
+    return ad;
+  }
+  function lotsOf(ad, c) { return function (ln) { return LC.match(Object.keys(ad.recs).map(function (k) { return ad.recs[k]; }).filter(function (r) { return /^item_/.test(r.id); }), ln.name, c || ctx()).items; }; }
+  function chickenStock() { return [lot({ id: 'c1', name: 'Chicken thighs', qty: 400, unit: 'g', useBy: '2026-12-25' }), lot({ id: 'c2', name: 'Chicken thighs', qty: 600, unit: 'g', useBy: '2026-12-23' }), lot({ id: 'c3', name: 'Chicken thighs', qty: 500, unit: 'g', useBy: '2026-12-30' })]; }
+
+  var TESTS = [
+    ['1 Canonical ingredient matching', function () {
+      eq(LC.key('Tomatoes'), LC.key('tomato')); ok(LC.key('sage') !== LC.key('sausages'));
+      var r = LC.match([lot({ name: 'Chicken thighs', qty: 2 })], 'chicken thigh', ctx()); eq(names(r), ['Chicken thighs']); eq(r.tier, 'exact');
+      eq(LC.match([lot({ name: 'Tinned tomatoes', qty: 2 })], 'tomatoes', ctx()).tier, 'words', 'looser match is labelled words, not exact');
+    }],
+    ['1b Things that must not match', function () {
+      eq(names(LC.match([lot({ name: 'Pork sausages' })], 'sage', ctx())), [], 'sage / sausages');
+      eq(names(LC.match([lot({ name: 'Pineapple' })], 'apple', ctx())), [], 'apple / pineapple');
+      eq(names(LC.match([lot({ name: 'Breaded chicken' })], 'bread', ctx())), [], 'bread / breaded');
+      eq(names(LC.match([lot({ name: 'Basil', loc: 'spices' })], 'fresh basil', ctx())), [], 'fresh / dried herb');
+      eq(names(LC.match([lot({ name: 'Peanut butter' })], 'butter', ctx())), [], 'butter / peanut butter');
+      eq(names(LC.match([lot({ name: 'Butter' })], 'peanut butter', ctx())), [], 'peanut butter / butter');
+      eq(names(LC.match([lot({ name: 'Chicken' })], 'chicken stock', ctx())), [], 'chicken stock / chicken');
+    }],
+    ['2 Alias matching', function () {
+      var st = [lot({ name: 'Spaghetti', qty: 500, unit: 'g' }), lot({ name: 'Penne', qty: 500, unit: 'g' })];
+      var r = LC.match(st, 'pasta', ctx({ aliases: { pasta: 'Penne' } })); eq(names(r), ['Penne']); eq(r.tier, 'link');
+      eq(names(LC.match([lot({ name: 'Passata', aka: ['crushed tomatoes'] })], 'crushed tomatoes', ctx())), ['Passata'], 'Also called');
+    }],
+    ['3 No-match exclusions', function () {
+      var st = [lot({ name: 'Quorn mince' }), lot({ name: 'Beef mince' })];
+      eq(names(LC.match(st, 'mince', ctx({ noMatch: { mince: ['quorn mince'] } }))), ['Beef mince']);
+    }],
+    ['4 Unit and pack-size conversion', function () {
+      var t = lot({ name: 'Chopped tomatoes', qty: 3, unit: 'tin', packSize: 400, packUnit: 'g' });
+      eq(itemQtyIn(t, 400, 'g'), 1, '400 g is one tin'); eq(itemAmountAs(t, 'g'), 1200); eq(itemQtyIn(lot({ name: 'Flour', qty: 1.5, unit: 'kg' }), 500, 'g'), 0.5);
+      eq(itemAmountAs(lot({ name: 'Milk', qty: 2, unit: 'L' }), 'ml'), 2000);
+      eq(itemQtyIn(lot({ name: 'x', qty: 3, unit: 'tin' }), 100, 'g'), null, 'no conversion without a pack size');
+    }],
+    ['5 FIFO across several packs', function () {
+      var a = LC.alloc(chickenStock(), 1200, 'g');
+      eq(a.allocs.map(function (x) { return x.itemId; }), ['item_c2', 'item_c1', 'item_c3'], 'earliest use-by first');
+      eq(a.allocs.map(function (x) { return x.taken; }), [600, 400, 200]); eq(a.short, 0);
+      var b = LC.alloc(chickenStock(), 300, 'g'); eq(b.allocs.length, 1, 'one pack is enough'); eq(b.allocs[0].after, 300);
+      var c = LC.alloc(chickenStock(), 2000, 'g'); eq(c.short, 500, 'shortage is reported, not hidden');
+      eq(LC.alloc(chickenStock(), 700, 'g', { pin: 'item_c3' }).allocs[0].itemId, 'item_c3', 'a chosen pack is used first');
+    }],
+    ['6 Emergency stock is never used by normal deduction', function () {
+      var st = [lot({ id: 'k', name: 'Rice', qty: 200, unit: 'g' }), lot({ id: 'b', name: 'Rice', qty: 1000, unit: 'g', loc: 'box1' })];
+      eq(names(LC.match(st, 'rice', ctx())), ['Rice']); eq(LC.match(st, 'rice', ctx()).items[0].id, 'item_k');
+      var ad = sandbox(st), b = LC.buildTx({ id: 'tx_t6', type: 'cook', at: 'x', lines: [{ name: 'rice', qty: 500, unit: 'g' }] }, lotsOf(ad));
+      eq(b.short, [{ name: 'rice', short: 300, unit: 'g' }], 'kitchen is short by 300 g and the box is left alone');
+      eq(b.tx.lines[0].allocs.map(function (x) { return x.itemId; }), ['item_k']);
+      eq(LC.match(st, 'rice', ctx({ pool: 'box' })).items[0].id, 'item_b', 'box pool is explicit');
+    }],
+    ['7 Recipe scaling', function () { eq(LC.scale({ servings: 4 }, 6), 1.5); eq(LC.scale({ servings: 4 }, 2), 0.5); eq(LC.scale({}, 3), 1); }],
+    ['18 Cooking deduction is idempotent', function () {
+      var ad = sandbox(chickenStock()), spec = { id: 'tx_cook_a', type: 'cook', at: 'x', lines: [{ name: 'chicken thighs', qty: 1000, unit: 'g' }] };
+      var one = LC.applyTx(LC.buildTx(spec, lotsOf(ad)).tx, ad), tot1 = ['c1', 'c2', 'c3'].map(function (k) { return ad.recs['item_' + k].qty; });
+      eq(tot1, [0, 0, 500], 'oldest two packs used up, third untouched'); eq(one.already, false);
+      var two = LC.applyTx(LC.buildTx(spec, lotsOf(ad)).tx, ad);
+      eq(two.already, true, 'second run is recognised'); eq(['c1', 'c2', 'c3'].map(function (k) { return ad.recs['item_' + k].qty; }), tot1, 'no second deduction');
+    }],
+    ['18b A half-finished transaction carries on once, not twice', function () {
+      var ad = sandbox(chickenStock()), tx = LC.buildTx({ id: 'tx_cook_b', type: 'cook', at: 'x', lines: [{ name: 'chicken thighs', qty: 1000, unit: 'g' }] }, lotsOf(ad)).tx;
+      ad.putTx(tx); ad.recs.item_c2.qty = 0;   /* crash after the first pack was changed, before the record said so */
+      LC.applyTx(tx, ad);
+      eq(['c1', 'c2', 'c3'].map(function (k) { return ad.recs['item_' + k].qty; }), [0, 0, 500], 'first pack not taken twice');
+    }],
+    ['19 Quick stock used behaves like cooking', function () {
+      var ad = sandbox(chickenStock()), spec = { id: 'tx_use_a', type: 'use', at: 'x', lines: [{ name: 'chicken thighs', qty: 200, unit: 'g' }] };
+      LC.applyTx(LC.buildTx(spec, lotsOf(ad)).tx, ad);
+      eq(['c1', 'c2', 'c3'].map(function (k) { return ad.recs['item_' + k].qty; }), [400, 400, 500], '200 g off the pack that goes off first');
+    }],
+    ['20 Repeated actions and retries', function () {
+      var ad = sandbox(chickenStock()), spec = { id: 'tx_use_b', type: 'use', at: 'x', lines: [{ name: 'chicken thighs', qty: 200, unit: 'g' }] };
+      for (var k = 0; k < 5; k++) LC.applyTx(LC.buildTx(spec, lotsOf(ad)).tx, ad);
+      eq(ad.recs.item_c2.qty, 400, 'five retries, one deduction');
+    }],
+    ['20b Two lines on the same pack chain correctly', function () {
+      var ad = sandbox([lot({ id: 'o', name: 'Onion', qty: 5 })]), spec = { id: 'tx_chain', type: 'cook', at: 'x', lines: [{ name: 'onion', qty: 2, unit: '' }, { name: 'onion', qty: 1, unit: '' }] };
+      LC.applyTx(LC.buildTx(spec, lotsOf(ad)).tx, ad); eq(ad.recs.item_o.qty, 2);
+    }],
+    ['20c Correction puts back exactly what was taken, once', function () {
+      var ad = sandbox(chickenStock()), spec = { id: 'tx_use_c', type: 'use', at: 'x', lines: [{ name: 'chicken thighs', qty: 700, unit: 'g' }] };
+      LC.applyTx(LC.buildTx(spec, lotsOf(ad)).tx, ad); eq(ad.recs.item_c2.qty, 0);
+      LC.reverseTx('tx_use_c', ad); LC.reverseTx('tx_use_c', ad);
+      eq(['c1', 'c2', 'c3'].map(function (k) { return ad.recs['item_' + k].qty; }), [400, 600, 500], 'restored once');
+    }],
+    ['21 Totals agree with the packs after a transaction', function () {
+      var ad = sandbox(chickenStock()), total = function () { return ['c1', 'c2', 'c3'].reduce(function (s, k) { return s + ad.recs['item_' + k].qty; }, 0); };
+      eq(total(), 1500); LC.applyTx(LC.buildTx({ id: 'tx_t21', type: 'use', at: 'x', lines: [{ name: 'chicken thighs', qty: 450, unit: 'g' }] }, lotsOf(ad)).tx, ad); eq(total(), 1050);
+    }]
+  ];
+  var PENDING = ['8 Batch yield and household meal occasions (Phase 4)', '9 Cooking-session allocation, this week and freezer (Phase 4)', '10 Shopping requirements after stock deduction (Phase 5)', '11 Existing leftovers satisfy meal occasions (Phase 4)', '12 Eating leftovers without raw deduction (Phase 4)', '13 Shopping proposal generation (Phase 5)', '14 Manual shopping items preserved (Phase 5)', '15 Recommendation ranking (Phase 3)', '16 Emergency recipes excluded from normal recommendations (Phase 3)', '17 Emergency meal viability (Phase 2)'];
+  function run() {
+    var pass = 0, fail = 0, out = [];
+    TESTS.forEach(function (t) { try { t[1](); pass++; out.push('PASS  ' + t[0]); } catch (e) { fail++; out.push('FAIL  ' + t[0] + '  →  ' + e.message); } });
+    PENDING.forEach(function (p) { out.push('SKIP  ' + p); });
+    out.push('', pass + ' passed, ' + fail + ' failed, ' + PENDING.length + ' not built yet');
+    try { console.log(out.join('\n')); } catch (e) {}
+    return { passed: pass, failed: fail, pending: PENDING.length, lines: out };
+  }
+  return { run: run };
+})();
+
 /* ═══════════ events ═══════════ */
 document.addEventListener('click', function (e) {
   var el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
@@ -2379,7 +2645,7 @@ document.addEventListener('input', function (e) {
 });
 document.addEventListener('change', function (e) {
   if (e.target.id === 'enWhere' && ui.selEntry) { var se = ui.selEntry, p = clone(planFor(se.date)), x = (p.meals[se.meal] || [])[se.i]; if (x && x.out) { x.where = e.target.value.trim(); put(p); render(); if (ui.sheet) renderSheet(); } return; }
-  if (e.target.hasAttribute && e.target.hasAttribute('data-ckfrom') && ui.sheet && ui.sheet.form) { readCookedForm(); renderSheet(); } });
+  if (e.target.hasAttribute && e.target.hasAttribute('data-ckfrom') && ui.sheet && ui.sheet.form) { readCookedForm(); var bu = ui.sheet.form.used[+e.target.getAttribute('data-ckfrom')]; if (bu && bu.boxOnly) bu.on = !!bu.itemId; renderSheet(); } });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ui.sheet) { closeSheet(); render(); } });
 window.addEventListener('message', function (e) {
   if (e.origin !== window.location.origin || !e.data) return;
