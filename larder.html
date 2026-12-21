@@ -600,7 +600,7 @@ function pull() {
 }
 
 
-function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { pullTrips(); } catch (e) {} try { publishCard(); } catch (e) {} }
+function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { publishCard(); } catch (e) {} }
 /* v1.14 pets: dog food is stock with kind 'pet'; each feed tick takes that pet's serving off it */
 function petFood() { return all('item').filter(function (i) { return i.kind === 'pet' && num(i.qty) > 0; }).sort(byUseBy); }
 function petGrams() { var g = 0; petFood().forEach(function (i) { var a = itemAmountAs(i, 'g'); g += a != null ? a : 0; }); return g; }
@@ -660,38 +660,6 @@ function haveText(name, unit) {
   var m = matchStock(name); if (!m.length) return '';
   var u = unit && sameDim(m[0].unit, unit) ? unit : m[0].unit, q = haveQty(name, u);
   return q > 0 ? fmtQty(round1(q), u) : '';
-}
-/* booked meals from Gigs & Trips (read only) */
-function isBooked(x) { return !!(x && (x.gtId || x.booked)); }   /* v1.16: booked meals out never move */
-var tripMeals = [], gtRead = false;   /* v1.18: gtRead is true only when BOTH Gigs & Trips reads succeeded, so a failed read never looks like a cancelled booking */
-function pullTrips() {
-  if (!window.PalSync || !PalSync.hasSession() || !PalSync.sbFetch) return Promise.resolve();
-  var okT = false, okG = false;
-  return PalSync.sbFetch('/events?type=eq.trip&end_date=gte.' + todayStr() + '&select=id,data', 'GET').then(function (r) { okT = !!r.ok; return r.ok ? r.json() : []; }).then(function (rows) {
-    var out = [];
-    (rows || []).forEach(function (row) {
-      var t = row.data || {}; if (t._deleted) return;
-      (t.days || []).forEach(function (d) {
-        (d.items || []).forEach(function (it) {
-          if (it.type !== 'food' || it._placeholder || !String(it.name || '').trim() || !d.date || d.date < todayStr()) return;
-          var sub = String(it.subtype || 'Dinner'), meal = /breakfast/i.test(sub) ? 'breakfast' : /lunch/i.test(sub) ? 'lunch' : /dinner/i.test(sub) ? 'dinner' : 'snack';
-          out.push({ key: 'gt_' + row.id + '_' + it.id, kind: 'trip', rowId: row.id, date: d.date, meal: meal, sub: sub, name: String(it.name).trim(), trip: t.name || t.destination || 'Trip' });
-        });
-      });
-    });
-    /* v1.17 (LAR-021): Food events on their own (not inside a trip itinerary), with the meal chosen in Gigs & Trips */
-    return PalSync.sbFetch('/events?type=eq.gig&select=id,data', 'GET').then(function (r) { okG = !!r.ok; return r.ok ? r.json() : []; }).then(function (gigs) {
-      (gigs || []).forEach(function (row) {
-        var g = row.data || {}; if (g._deleted || g.gigType !== 'food' || g.recurrence || !g.date || g.date < todayStr()) return;
-        var sub = g.meal || gtGuessMeal(g), meal = /breakfast/i.test(sub) ? 'breakfast' : /lunch/i.test(sub) ? 'lunch' : /dinner/i.test(sub) ? 'dinner' : 'snack';
-        out.push({ key: 'gt_' + row.id, kind: 'gig', rowId: row.id, date: g.date, meal: meal, sub: sub, name: String(g.venue || g.name || 'Meal out').trim(), trip: 'Gigs & Trips' });
-      });
-    }, function () {}).then(function () { tripMeals = out; gtRead = okT && okG; render({ keepSheet: true }); try { publishCard(); } catch (e) {} });
-  }, function (e) { slog('Gigs & Trips read failed: ' + ((e && e.message) || e)); });
-}
-function gtGuessMeal(g) {
-  var n = String(g.name || ''), m = /breakfast|brunch/i.test(n) ? 'Breakfast' : /lunch/i.test(n) ? 'Lunch' : /dinner|supper|tea\b/i.test(n) ? 'Dinner' : /drink/i.test(n) ? 'Drinks' : '';
-  if (m) return m; var h = parseInt(g.time || '', 10); return isNaN(h) ? 'Dinner' : h < 11 ? 'Breakfast' : h < 16 ? 'Lunch' : 'Dinner';
 }
 /* how long things keep once opened (days). First match on the name wins; [] = no rule */
 var OPENED_RULES = [
@@ -1070,12 +1038,6 @@ function weekBlock(mon) {
   });
   return h + '</section>';
 }
-function bookedBlock(mon) {
-  var end = addDays(mon, 6), list = tripMeals.filter(function (x) { return x.date >= todayStr() && x.date <= end; }); if (!list.length) return '';
-  var h = '<section class="sec"><p class="lbl">Booked out (Gigs &amp; Trips)</p>';
-  list.forEach(function (x) { h += '<div class="row click" data-act="gtOpen" data-k="' + esc(x.key) + '"><span><b>' + esc(x.sub) + ' at ' + esc(x.name) + '</b><div class="mut small">' + fmtD(x.date, true) + ' · ' + esc(x.trip) + '</div></span><span class="tag t-blue">Booked</span></div>'; });
-  return h + '</section>';
-}
 function leftoverList() { return all('item').filter(function (i) { return i.kind === 'leftover' && num(i.qty) > 0; }).sort(function (a, b) { return (locType(a.loc) === 'freezer' ? 1 : 0) - (locType(b.loc) === 'freezer' ? 1 : 0) || byUseBy(a, b); }); }
 function leftoversBlock() {
   var lo = leftoverList(), h = '<section class="sec"><p class="lbl">Leftovers</p>';
@@ -1120,7 +1082,7 @@ function shopPreviewBlock() {
 VIEWS.today = function () {
   var t = todayStr(), mon = mondayOf(t);
   var m = head(fmtD(t, true), 'Week of ' + fmtD(mon, true));
-  var left = weekBlock(mon) + bookedBlock(mon);
+  var left = weekBlock(mon);
   var right = leftoversBlock() + goingOffBlock() + shopPreviewBlock() + petBlock();
   if (isDesk()) m += '<div class="cols c2d"><div>' + left + '</div><div>' + right + '</div></div>'; else m += left + right;
   return { main: m, pane: '', nopane: true };
@@ -1553,13 +1515,6 @@ ACT.rotateItem = function (e, v, el) {
   i.loc = kitchenLoc(); i.note = ((i.note ? i.note + ' · ' : '') + 'from ' + LOC_NAME[box] + ', use first').slice(0, 200); put(i);
   put({ id: uidK('shop'), name: i.name, qty: i.qty, unit: i.unit, aisle: i.aisle || guessAisle(i.name), why: 'Replace in ' + LOC_NAME[box], forBox: box, ticked: false });
   render(); publishCard(); toast(i.name + ' moved to the kitchen · replacement on the list');
-};
-/* v1.18 (LAR-024): open the booking in Gigs & Trips (through the launcher), and deal with a booking that moved or went */
-ACT.gtOpen = function (e, v, el) {
-  var k = el.getAttribute('data-k'), t = tripMeals.filter(function (z) { return z.key === k; })[0];
-  if (!t) { toast('That booking is not in Gigs & Trips any more'); return; }
-  if (window.parent === window) { toast('Open Larder through P Apps to jump to Gigs & Trips'); return; }
-  try { window.parent.postMessage({ type: 'PAL_RELAY_OPEN', app: 'gigs', open: { view: t.kind === 'trip' ? 'trip' : 'gig', id: String(t.rowId), day: t.kind === 'trip' ? t.date : undefined } }, window.location.origin); } catch (x) { toast('Could not open Gigs & Trips'); }
 };
 ACT.akaAdd = function (e, v, el) { var f = document.getElementById('fAka'); if (!f) return; var n = el.getAttribute('data-n'); f.value = (f.value.trim() ? f.value.trim().replace(/,\s*$/, '') + ', ' : '') + n; el.remove(); };
 ACT.closeSheetBtn = function () { closeSheet(); render(); };
