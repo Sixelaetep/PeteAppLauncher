@@ -1640,7 +1640,7 @@ ACT.impConfirm = function (e, v) {
   var undoItems = [], undoShop = [], added = 0, noDate = 0, ticked = 0, reduced = 0, check = [], itemKeys = [], wr = get('shopwords_' + impSlug(r.shop)), map = wr ? clone(wr.map || {}) : {};
   r.lines.forEach(function (l) {
     if (l.dropped) return;
-    if (l.skip) { if ((l.skipReason || 'non-food') !== 'not accepted') map[impNorm(l.receiptText)] = { skip: true }; return; }
+    if (l.skip) { if (/^(non-food|carrier bag|bag|discount|multi-buy|multibuy|voucher)$/i.test(l.skipReason || '') && !(map[impNorm(l.receiptText)] && map[impNorm(l.receiptText)].name)) map[impNorm(l.receiptText)] = { skip: true }; return; }   /* only non-food (bags, discounts) is remembered: never refunds, 'skipped by you' or no reason, and never over a remembered food */
     var key = 'item_imp_' + ref + '_' + l.n, qty = num(l.qty), dk = l.dateKind === 'useBy' ? 'useBy' : 'bestBefore';
     var km = 0; if (l.copyFrom && store.recs[l.copyFrom]) { km = num(store.recs[l.copyFrom].keepMin); if (isBox(store.recs[l.copyFrom].loc) !== isBox(l.loc)) km = 0; }   /* only copied between like places (box with box, kitchen with kitchen) */
     if (km > 0 && !isBox(l.loc) && all('item').some(function (i) { return i.id !== key && norm(i.name) === norm(l.name) && impUnit(i.unit) === impUnit(l.unit) && num(i.keepMin) > 0; })) km = 0;
@@ -1650,13 +1650,17 @@ ACT.impConfirm = function (e, v) {
     ['aka', 'std', 'softDate', 'kcalPerUnit', 'proteinPerUnit', 'note'].forEach(function (k) { if (l[k] != null && l[k] !== '' && !(Array.isArray(l[k]) && !l[k].length)) it[k] = l[k]; });
     if (km > 0) it.keepMin = km;
     if (l.date) { it[dk] = l.date; if (l.dateEst) it.useByEst = true; } else { it.noDate = true; noDate++; }
-    put(it); itemKeys.push(key); undoItems.push({ itemId: key, added: qty }); added++;
+    var ex = store.recs[key];
+    if (!(ex && !ex._deleted && ex.importRef === ref)) put(it);   /* an earlier press that was cut off already saved this one: never reset it (stock may have been used since) */
+    itemKeys.push(key); undoItems.push({ itemId: key, added: qty }); added++;
     var tgt = l.substitutedFor ? (l.subAccepted ? l.substitutedFor : null) : l.shopKey, s = tgt && get(tgt);
-    if (s && !s.ticked && num(s.qty) > 0) {
+    if (s && s.importRef === ref && s.importBefore) {   /* done by an earlier press that was cut off: the line keeps its own before-values, so it is never applied twice */
+      undoShop.push({ key: tgt, ticked: !!s.importBefore.ticked, qty: s.importBefore.qty, itemId: s.importBefore.itemId || null }); if (s.ticked) ticked++; else reduced++;
+    } else if (s && !s.ticked && num(s.qty) > 0) {
       var lb = impBase(num(s.qty), s.unit), sb = impBase(qty, l.unit);
       if (lb[0] === sb[0]) {
         undoShop.push({ key: tgt, ticked: !!s.ticked, qty: s.qty, itemId: s.itemId || null });
-        var c = clone(s); c.importRef = ref;
+        var c = clone(s); c.importRef = ref; c.importBefore = { ticked: !!s.ticked, qty: s.qty, itemId: s.itemId || null };
         if (sb[1] >= 0.9 * lb[1]) { c.ticked = true;   /* 90% or more bought closes the line (0.482 kg against 500 g) */ c.itemId = key; ticked++; } else { c.qty = Math.round((lb[1] - sb[1]) / (/^(kg|l)$/i.test(String(s.unit || '').trim()) ? 1000 : 1) * 1000) / 1000; reduced++; }
         put(c);
       } else { check.push({ key: tgt, name: s.name, list: s.qty + ' ' + (s.unit || ''), bought: qty + ' ' + (l.unit || '') }); l.question = 'Check shopping line: ' + s.name + ' (list says ' + s.qty + ' ' + (s.unit || '') + ', bought ' + qty + ' ' + (l.unit || '') + ')'; }
@@ -1682,7 +1686,7 @@ ACT.impConfirm = function (e, v) {
 /* undo: takes back what the import added (never below 0), puts the shopping lines back exactly, and returns the import to draft with Pete's edits kept */
 ACT.impUndo = function (e, v) {
   var r0 = get(v); if (!r0 || r0.status !== 'done') { toast('Nothing to undo'); return; } var r = clone(r0), u = r.undo || { items: [], shop: [] }, short = 0;
-  (u.shop || []).slice().reverse().forEach(function (a) { var s = get(a.key); if (!s) return; var c = clone(s); delete c.importRef; c.ticked = !!a.ticked; c.qty = a.qty; if (a.itemId) c.itemId = a.itemId; else delete c.itemId; put(c); });
+  (u.shop || []).slice().reverse().forEach(function (a) { var s = get(a.key); if (!s) return; var c = clone(s); delete c.importRef; delete c.importBefore; c.ticked = !!a.ticked; c.qty = a.qty; if (a.itemId) c.itemId = a.itemId; else delete c.itemId; put(c); });
   (u.items || []).forEach(function (a) {
     var cur = get(a.itemId); if (!cur) return; var q = num(cur.qty), take = Math.min(q, num(a.added)); if (take < num(a.added)) short++;
     if (q - take <= 0) { var d = clone(cur); d.qty = 0; d._deleted = true; put(d); } else { var c = clone(cur); c.qty = Math.round((q - take) * 1000) / 1000; put(c); }
