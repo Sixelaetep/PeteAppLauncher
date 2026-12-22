@@ -1101,7 +1101,8 @@ function shopPreviewBlock() {
 function mealDay(m) { return m.eatenOn || m.day || ''; }   /* eatenOn is written by chat once migration 012 is live; older meals fall back to day */
 function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'none', miss:n}; the same stock is shared out across the planned meals in order */
   var pool = {}, out = {};
-  function have(i) { if (pool[i.id] == null) pool[i.id] = toBase(i.qty, i.unit).q; return pool[i.id]; }
+  function have(i) { if (pool[i.id] == null) pool[i.id] = num(i.qty); return pool[i.id]; }   /* what is left of each pack, in the pack's own unit */
+  function amtAs(i, unit) { return itemAmountAs({ qty: have(i), unit: i.unit, packSize: i.packSize, packUnit: i.packUnit }, unit); }   /* in the recipe's unit, using g/kg, ml/l and pack sizes ("3 tins, 400 g each") */
   meals.slice().sort(mealSort).forEach(function (mm) {
     if (mm.status !== 'planned') return;
     if (isLeftoverMeal(mm)) { out[mm.id] = { state: 'left', miss: 0 }; return; }
@@ -1109,14 +1110,14 @@ function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'n
     var scale = num(mm.portions) && num(r.servings) ? num(mm.portions) / num(r.servings) : 1, miss = 0, chk = 0, mlist = [], clist = [];
     (r.ingredients || []).forEach(function (g) {
       if (g.optional || g.pantry || !g.name) return;
-      var need = toBase(num(g.qty) * scale, g.unit), bu = unitBase(g.unit)[0], ms = matchStock(g.name);
-      if (!ms.length) { miss++; mlist.push({ name: g.name, qty: num(g.qty) * scale, unit: g.unit }); return; }
-      var same = ms.filter(function (i) { return unitBase(i.unit)[0] === bu || (!g.unit && !i.unit); });
+      var need = num(g.qty) * scale, ms = matchStock(g.name);
+      if (!ms.length) { miss++; mlist.push({ name: g.name, qty: need, unit: g.unit }); return; }
+      var same = ms.filter(function (i) { return amtAs(i, g.unit) != null; });
       if (!same.length) { chk++; clist.push(g.name); return; }
-      if (need.q <= 0) return;
-      var tot = 0; same.forEach(function (i) { tot += have(i); });
-      if (tot + 0.0001 >= need.q) { var left = need.q; same.forEach(function (i) { var take = Math.min(have(i), left); pool[i.id] -= take; left -= take; }); }
-      else { same.forEach(function (i) { pool[i.id] = 0; }); miss++; mlist.push({ name: g.name, qty: round1(fromBase(need.q - tot, g.unit)), unit: g.unit, part: tot > 0.0001 }); }
+      if (need <= 0) return;
+      var tot = 0; same.forEach(function (i) { tot += amtAs(i, g.unit); });
+      if (tot + 0.0001 >= need) { var left = need; same.forEach(function (i) { var a = amtAs(i, g.unit), take = Math.min(a, left); if (take > 0) { pool[i.id] = Math.max(0, have(i) - itemQtyIn(i, take, g.unit)); left -= take; } }); }
+      else { same.forEach(function (i) { pool[i.id] = 0; }); miss++; mlist.push({ name: g.name, qty: round1(need - tot), unit: g.unit, part: tot > 0.0001 }); }
     });
     out[mm.id] = { state: miss ? 'miss' : chk ? 'check' : 'ok', miss: miss, chk: chk, mlist: mlist, clist: clist, rid: r.id };
   });
@@ -1385,7 +1386,7 @@ function weekNeeds() {
   var out = [];
   Object.keys(need).forEach(function (k) {
     var n = need[k], baseU = unitBase(n.unit)[0], have = 0;
-    matchStock(n.name).forEach(function (i) { if (unitBase(i.unit)[0] === baseU) have += toBase(i.qty, i.unit).q; else if (!n.unit && !i.unit) have += num(i.qty); });
+    matchStock(n.name).forEach(function (i) { var a = itemAmountAs(i, n.unit); if (a != null) have += toBase(a, n.unit).q; });   /* v2.08: pack sizes count (3 tins of 400 g = 1200 g) */
     var buy = n.q - have; if (buy <= 0.0001) return;
     out.push({ key: k, name: n.name, qty: round1(fromBase(buy, n.unit)), unit: n.unit, aisle: n.aisle, why: n.why.join('; '), onList: !!listed[norm(n.name)] });
   });
