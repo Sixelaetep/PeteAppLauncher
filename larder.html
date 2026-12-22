@@ -9,7 +9,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v2.02</title>
+<title>Larder v2.03</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -217,7 +217,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.02';
+var PAL_APP_VERSION = '2.03';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -1030,12 +1030,18 @@ function mealRow(m, mon) {
 function weekBlock(mon) {
   var meals = weekMeals(mon), t = todayStr(), h = '<section class="sec"><p class="lbl">This week\'s meals<button class="link" data-act="mealAdd" data-v="' + mon + '">+ Add</button></p>';
   if (!meals.length) h += '<p class="empty small">Nothing planned yet. Ask Claude to plan the week, or add a meal.</p>';
-  var cur = null;
-  meals.forEach(function (m) {
-    var k = m.day || '';
-    if (k !== cur) { cur = k; h += '<p class="mut small" style="margin:12px 0 0;font-weight:700;text-transform:uppercase;letter-spacing:.06em">' + (k ? fmtD(k, true) + (k === t ? ' · today' : '') : 'Any day') + '</p>'; }
-    h += '<div class="' + (k === t ? 'today-mark' : '') + '"><span class="mut small" style="display:inline-block;margin-top:6px;text-transform:uppercase;font-weight:700;font-size:10px;letter-spacing:.06em">' + esc((MEALS.filter(function (x) { return x[0] === m.meal; })[0] || ['', m.meal || ''])[1]) + '</span>' + mealRow(m, mon) + '</div>';
-  });
+  function emit(list) {
+    var cur = null;
+    list.forEach(function (m) {
+      var k = m.day || '';
+      if (k !== cur) { cur = k; h += '<p class="mut small" style="margin:12px 0 0;font-weight:700;text-transform:uppercase;letter-spacing:.06em">' + (k ? fmtD(k, true) + (k === t ? ' · today' : '') : 'Any day') + '</p>'; }
+      h += '<div class="' + (k === t ? 'today-mark' : '') + '"><span class="mut small" style="display:inline-block;margin-top:6px;text-transform:uppercase;font-weight:700;font-size:10px;letter-spacing:.06em">' + esc((MEALS.filter(function (x) { return x[0] === m.meal; })[0] || ['', m.meal || ''])[1]) + '</span>' + mealRow(m, mon) + '</div>';
+    });
+  }
+  /* v2.03: today and the days ahead first; days already gone go to the bottom, greyed out */
+  var past = meals.filter(function (m) { return m.day && m.day < t; });
+  emit(meals.filter(function (m) { return !(m.day && m.day < t); }));
+  if (past.length) { h += '<p class="lbl" style="margin-top:22px">Earlier this week</p><div style="opacity:.55">'; emit(past); h += '</div>'; }
   return h + '</section>';
 }
 function leftoverList() { return all('item').filter(function (i) { return i.kind === 'leftover' && num(i.qty) > 0; }).sort(function (a, b) { return (locType(a.loc) === 'freezer' ? 1 : 0) - (locType(b.loc) === 'freezer' ? 1 : 0) || byUseBy(a, b); }); }
@@ -1112,13 +1118,25 @@ VIEWS.useup = function () {
   var m = head('Use up', 'Kitchen items with a date in the next ' + USE_UP_DAYS + ' days, and recipes that use them');
   var sec = '';
   if (!us.length) sec += '<p class="empty">Nothing is due in the next ' + USE_UP_DAYS + ' days.</p>';
-  us.forEach(function (i) {
-    var rs = (map[i.id] || []).filter(function (x) { return i.kind !== 'leftover'; });
-    sec += '<div class="box" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b> ' + dateTag(i) + '</span><span class="mut small" style="white-space:nowrap">' + esc(fmtItemQty(i)) + '</span></div>';
-    if (i.kind === 'leftover') sec += '</div>';
-    else if (!rs.length) sec += '<p class="mut small" style="margin:6px 0 0">No recipe uses this yet. Ask Claude for ideas.</p>';
-    else { sec += '<div class="btns" style="margin-top:8px">'; rs.slice(0, 4).forEach(function (x) { sec += '<button class="btn alt sm" data-act="recipeOpen" data-id="' + x.r.id + '">' + esc(x.r.name) + (x.missing ? ' <span class="t-amber">· missing ' + x.missing + '</span>' : ' <span class="t-green">· all here</span>') + '</button>'; }); if (rs.length > 4) sec += '<span class="mut small" style="align-self:center">+' + (rs.length - 4) + ' more</span>'; sec += '</div>'; }
-    if (i.kind !== 'leftover') sec += '</div>';
+  function recipeBtns(list) { return list.map(function (x) { return '<button class="btn alt sm" data-act="recipeOpen" data-id="' + x.r.id + '">' + esc(x.r.name) + (x.missing ? ' <span class="t-amber">· missing ' + x.missing + '</span>' : ' <span class="t-green">· all here</span>') + '</button>'; }).join(''); }
+  function itemBox(i) {
+    var rs = (map[i.id] || []).filter(function (x) { return i.kind !== 'leftover'; }), h = '';
+    h += '<div class="box" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b> ' + dateTag(i) + estTag(i) + '</span><span class="mut small" style="white-space:nowrap">' + esc(fmtItemQty(i)) + '</span></div>';
+    if (i.kind !== 'leftover') {
+      if (!rs.length) h += '<p class="mut small" style="margin:6px 0 0">No recipe uses this yet. Ask Claude for ideas.</p>';
+      else {
+        h += '<div class="btns" style="margin-top:8px">' + recipeBtns(rs.slice(0, 3)) + '</div>';
+        if (rs.length > 3) h += '<details class="fold" style="margin-top:6px"><summary>' + (rs.length - 3) + ' more recipe' + (rs.length - 3 === 1 ? '' : 's') + '</summary><div class="btns" style="margin-top:6px">' + recipeBtns(rs.slice(3)) + '</div></details>';
+      }
+    }
+    return h + '</div>';
+  }
+  /* v2.03: sections by how soon: use now (today, tomorrow or past), later this week, then the rest of the fortnight */
+  var SECS = [['Use now', 'today, tomorrow or past date', function (n) { return n <= 1; }], ['This week', 'in the next few days', function (n) { return n >= 2 && n <= 7; }], ['Later', 'up to ' + USE_UP_DAYS + ' days away', function (n) { return n > 7; }]];
+  SECS.forEach(function (S) {
+    var list = us.filter(function (i) { var d = itemDate(i); return d && S[2](daysUntil(d)); });
+    if (!list.length) return;
+    sec += '<p class="lbl" style="margin:16px 0 8px">' + S[0] + ' <span class="mut small">(' + list.length + ' · ' + S[1] + ')</span></p>' + list.map(itemBox).join('');
   });
   m += isDesk() ? '<div class="cols c2d">' + sec + '</div>' : sec;
   var w6 = within60();
@@ -1173,7 +1191,7 @@ function needBlock() {
 }
 function useFirstBlock() {
   var us = useSoon(7, false).filter(function (i) { return i.kind !== 'leftover'; }).slice(0, 6); if (!us.length) return '';
-  return '<section class="sec box" style="margin-bottom:14px"><p class="lbl">Use this first</p>' + us.map(function (i) { return '<div class="row" style="min-height:32px"><span><b>' + esc(i.name) + '</b> <span class="mut small">' + esc(fmtItemQty(i)) + '</span></span>' + dateTag(i) + '</div>'; }).join('') + '<p class="mut small" style="margin:6px 0 0">Plan meals around these before buying more.</p></section>';
+  return '<details class="fold" style="margin:0 0 14px" id="useFirstBox"' + (ui.useFirstOpen ? ' open' : '') + '><summary>Use this first · ' + us.length + '</summary><div class="box" style="margin-top:6px">' + us.map(function (i) { return '<div class="row" style="min-height:32px"><span><b>' + esc(i.name) + '</b> <span class="mut small">' + esc(fmtItemQty(i)) + '</span></span>' + dateTag(i) + '</div>'; }).join('') + '<p class="mut small" style="margin:6px 0 0">Plan meals around these before buying more.</p></div></details>';
 }
 VIEWS.shop = function () {
   var sf = ui.shopF || '*', shops = shopList(); if (sf !== '*' && shops.indexOf(sf) < 0) sf = '*';
@@ -1515,6 +1533,7 @@ function render(opts) {
   document.body.classList.toggle('nopane', !!out.nopane);
   if (ui.sheet && !(opts && opts.keepSheet)) renderSheet();
   var nb = document.getElementById('needBox'); if (nb) nb.addEventListener('toggle', function () { ui.needOpen = nb.open; });
+  var ub = document.getElementById('useFirstBox'); if (ub) ub.addEventListener('toggle', function () { ui.useFirstOpen = ub.open; });
 }
 function softRender() { if (!document.querySelector('#main input:focus, #sheet input:focus, #sheet textarea:focus, #sheet select:focus')) render({ keepSheet: true }); }
 
