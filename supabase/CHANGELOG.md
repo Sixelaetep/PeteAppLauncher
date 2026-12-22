@@ -5,6 +5,7 @@
 | 15 Dec 2026 | (earlier, not in repo) | RLS own-rows verified on work_planner; truncate/trigger/references revoked | all apps | in place |
 | 19 Dec 2026 | 002-server-updated-at-and-index.sql | Server-side updated_at trigger and (user_id, updated_at) index on every sync table | changed-rows pull (pal-shared 1.15.0) | RUN by Pete 19 Dec 2026 (success returned) |
 | 19 Dec 2026 | 004-larder-table.sql (rollback 005) | New shared table pal_larder (Pete + Lex, no delete policy), updated_at trigger, indexes | Larder v1.00 / launcher v12.87 | RUN by Claude through the Supabase connector 19 Dec 2026, after Pete said yes (checked: RLS on, 3 policies, trigger present); 44 recipes loaded |
+| 22 Dec 2026 | 006-larder-chat-helpers.sql (rollback 007) | Additive only: views larder_stock_v, larder_recipes_v, larder_saved_v; functions larder_log_meal and larder_undo_meal (log a meal: stock, week plan, optional Gym entry, optional leftover, all or nothing, safe to retry); helpers larder_owner, _lm_num, _lm_slug. No table, column or policy changed; execute not granted to anon | No app version (used by Food & Recipes chat through the connector) | RUN by Claude through the Supabase connector 22 Dec 2026, after Pete said yes ("Ok with a"). Verified: tests on temporary records inside rolled-back transactions (normal, swapped, drink, short stock, repeat, undo twice, ref reuse, unknown key rejected), no test rows left, anon has no execute |
 
 Earlier history (before this file) is in `PeteAppsChangeLog.md` under the Supabase and PalSync entries.
 
