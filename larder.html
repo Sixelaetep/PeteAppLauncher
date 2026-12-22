@@ -9,7 +9,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v2.08</title>
+<title>Larder v2.09</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -222,7 +222,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.08';
+var PAL_APP_VERSION = '2.09';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -311,13 +311,13 @@ function num(v) { var n = parseFloat(v); return isFinite(n) ? n : 0; }
 function round1(n) { return Math.round(n * 10) / 10; }
 function fmtN(n) { n = Math.round(n); return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 function uidK(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-function norm(s) { return String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function svg(name, size) { return '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[name] + '</svg>'; }
 var TICK_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--onink)" stroke-width="3" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg>';
 
 /* units: g/kg and ml/l convert; anything else is counted as it is */
-function unitBase(u) { u = String(u || '').toLowerCase().trim(); if (u === 'kg') return ['g', 1000]; if (u === 'g') return ['g', 1]; if (u === 'l' || u === 'litre' || u === 'litres') return ['ml', 1000]; if (u === 'ml') return ['ml', 1]; return [u.replace(/s$/, ''), 1]; }
+function unitBase(u) { u = String(u || '').toLowerCase().trim() || 'each'; if (u === 'kg')   /* v2.09: a blank unit means "each" (onions, eggs, stock pots) */ return ['g', 1000]; if (u === 'g') return ['g', 1]; if (u === 'l' || u === 'litre' || u === 'litres') return ['ml', 1000]; if (u === 'ml') return ['ml', 1]; return [u.replace(/s$/, ''), 1]; }
 function toBase(q, u) { var b = unitBase(u); return { q: num(q) * b[1], u: b[0] }; }
 function fromBase(q, targetUnit) { var b = unitBase(targetUnit); return q / b[1]; }
 function sameDim(u1, u2) { return unitBase(u1)[0] === unitBase(u2)[0]; }
@@ -363,21 +363,29 @@ var LC = (function () {
     var p = a.boughtOn || '9999', q = b.boughtOn || '9999'; if (p !== q) return p < q ? -1 : 1;
     return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
   }
-  var PRODUCT_WORDS = { of: 1, stock: 1, pot: 1, soup: 1, beans: 1, bean: 1, vinegar: 1, sauce: 1, paste: 1, cube: 1, cubes: 1, powder: 1, granules: 1, chunks: 1, steaks: 1, burger: 1, gherkin: 1, cider: 1, juice: 1, jam: 1, flavour: 1, flavoured: 1, crisps: 1, biscuits: 1, cake: 1, pie: 1, ice: 1, pudding: 1 };
+  var PRODUCT_WORDS = { of: 1, puree: 1, passata: 1, oil: 1, mix: 1, stock: 1, pot: 1, soup: 1, beans: 1, bean: 1, vinegar: 1, sauce: 1, paste: 1, cube: 1, cubes: 1, powder: 1, granules: 1, chunks: 1, steaks: 1, burger: 1, gherkin: 1, cider: 1, juice: 1, jam: 1, flavour: 1, flavoured: 1, crisps: 1, biscuits: 1, cake: 1, pie: 1, ice: 1, pudding: 1 };
   var MODIFIER_BLOCK = { peanut: 1, almond: 1, cashew: 1, nut: 1, chocolate: 1, coconut: 1, cocoa: 1, apple: 1, lemon: 1, garlic: 1, cream: 1 };
   function hasW(hay, needle) { return !!needle && (' ' + hay + ' ').indexOf(' ' + needle + ' ') >= 0; }
   /* a looser (word-based) match is allowed unless it changes the product */
+  /* v2.09: the guard word lists also match their singular forms ("peanuts" is "peanut") */
+  var SPICEFORM = { ground: 1, powder: 1, granule: 1, flake: 1, butter: 1 };   /* extra words on a stock name that make it a different product */
+  function pw() { var o = {}; Object.keys(PRODUCT_WORDS).forEach(function (k) { o[k] = 1; o[sing(k)] = 1; }); return o; }
+  function mb() { var o = {}; Object.keys(MODIFIER_BLOCK).forEach(function (k) { o[k] = 1; o[sing(k)] = 1; }); return o; }
   function partialOK(n, i, ctx) {
-    var m = norm(i.name), nw = n.split(' '), mw = m.split(' ');
+    var m = norm(i.name), nw = n.split(' ').map(sing), mw = m.split(' ').map(sing);
+    var PW = ctx.PW || (ctx.PW = pw()), MB = ctx.MB || (ctx.MB = mb());
     if (/\bfresh\b/.test(n) && !/\bfresh\b/.test(m) && ((ctx.isSpice && ctx.isSpice(i)) || /\b(dried|ground|powder|granules)\b/.test(String(i.name).toLowerCase()))) return false;   /* fresh herbs are not the dried jar */
     var extra = mw.filter(function (w) { return nw.indexOf(w) < 0; });
     /* v1.50: the same guards the other way round: the recipe's name carries the extra word ("peanut butter" is not plain butter, "chicken stock" is not chicken) */
     var nExtra = nw.filter(function (w) { return mw.indexOf(w) < 0; });
-    if (nExtra.length && mw.length === 1 && nExtra.some(function (w) { return MODIFIER_BLOCK[w]; })) return false;
-    if (nExtra.length && mw.length <= 2 && nw.length <= 3 && nExtra.some(function (w) { return PRODUCT_WORDS[w]; })) return false;
+    if (nExtra.length && mw.length === 1 && nExtra.some(function (w) { return MB[w]; })) return false;
+    if (nExtra.length && mw.length <= 2 && nw.length <= 3 && nExtra.some(function (w) { return PW[w]; })) return false;
     if (!extra.length) return true;
-    if (extra.some(function (w) { return PRODUCT_WORDS[w] && nw.indexOf(w) < 0; }) && nw.length <= 3) return false;   /* red wine is not red wine stock pot */
-    if (nw.length === 1 && extra.some(function (w) { return MODIFIER_BLOCK[w]; })) return false;   /* butter is not peanut butter */
+    if (extra.some(function (w) { return PW[w] && nw.indexOf(w) < 0; }) && nw.length <= 3) return false;   /* red wine is not red wine stock pot */
+    if (nw.length === 1 && extra.some(function (w) { return MB[w]; })) return false;   /* butter is not peanut butter */
+    /* v2.09: the jar is not the vegetable (Peppers is not White Pepper Ground, Garlic is not Garlic granules) and red onions stay apart from plain ones */
+    if (extra.some(function (w) { return SPICEFORM[w] && nw.indexOf(w) < 0; })) return false;
+    if (extra.indexOf('red') >= 0 && nw.indexOf('red') < 0 && nw.indexOf('onion') >= 0) return false;
     return true;
   }
   /* match(items, name, ctx) -> { items, tier }
@@ -391,14 +399,22 @@ var LC = (function () {
     var nm = ((ctx.noMatch || {})[n] || []);
     var list = items.filter(function (i) {
       var inPool = pool === 'any' ? true : pool === 'box' ? isBox(i) : !isBox(i);
-      return inPool && i.kind !== 'leftover' && i.kind !== 'pet' && num(i.qty) > 0 && nm.indexOf(norm(i.name)) < 0;
+      return inPool && (i.kind !== 'leftover' || ctx.leftovers) && i.kind !== 'pet' && num(i.qty) > 0 && nm.indexOf(norm(i.name)) < 0;
     });
     var al = (ctx.aliases || {})[n];
     if (al) { var am = list.filter(function (i) { return norm(i.name) === norm(al); }); if (am.length) return { items: am.sort(fifoSort), tier: 'link' }; }
     var exact = list.filter(function (i) { return key(i.name) === kn || (i.std && key(i.std) === kn) || (i.aka || []).some(function (a) { return key(a) === kn; }); });
     if (exact.length) return { items: exact.sort(fifoSort), tier: 'exact' };
     var words = n.split(' ').filter(function (w) { return w.length > 2; });
-    var part = list.filter(function (i) { var m = norm(i.name); return (hasW(m, n) || hasW(n, m) || (words.length && words.every(function (w) { return hasW(m, w); }))) && partialOK(n, i, ctx); });
+    var kw = kn.split(' '), head = kw[kw.length - 1];
+    var part = list.filter(function (i) {
+      var m = norm(i.name), mk = key(i.name), mkw = mk.split(' ');
+      var hit = hasW(m, n) || hasW(n, m) || (words.length && words.every(function (w) { return hasW(m, w); }))
+        || hasW(mk, kn)                                              /* Onion in "Onions Large" (plural or singular either way) */
+        || (hasW(kn, mk) && mkw[mkw.length - 1] === head)            /* "Red onion" asks for stock "Onions", but "Dried egg noodles" does not ask for "Eggs" */
+        || (words.length && words.every(function (w) { return hasW(mk, sing(w)); }));
+      return hit && partialOK(n, i, ctx);
+    });
     return { items: part.sort(fifoSort), tier: part.length ? 'words' : 'none' };
   }
   /* alloc(lots, qty, unit, opts): take qty (in unit) from lots, oldest first, across as many lots as needed.
@@ -734,14 +750,14 @@ function akaSuggestHtml(i) {
 }
 function matchedTo(name) { var a = (settings().aliases || {}); return a[norm(name)] || ''; }
 var STOCK_MODE = 'kitchen';   /* v1.32: 'box' makes matching look at the emergency boxes only (for the emergency-recipe count) */
-function matchCtx(pool) {
+function matchCtx(pool, leftovers) {
   var st = settings();
-  return { aliases: st.aliases || {}, noMatch: st.noMatch || {}, pool: pool, isBox: function (i) { return isBox(i.loc); }, isSpice: function (i) { return locType(i.loc) === 'spice' || i.loc === 'spices'; } };
+  return { leftovers: !!leftovers, aliases: st.aliases || {}, noMatch: st.noMatch || {}, pool: pool, isBox: function (i) { return isBox(i.loc); }, isSpice: function (i) { return locType(i.loc) === 'spice' || i.loc === 'spices'; } };
 }
 /* v1.50: matching lives in LC.match (pure, tested). Same call as before: the kitchen, or with {boxes:true} the kitchen and the emergency boxes. */
 function matchStock(name, opts) {
   var pool = opts && opts.boxes ? 'any' : STOCK_MODE === 'box' ? 'box' : 'kitchen';
-  return LC.match(all('item'), name, matchCtx(pool)).items;
+  return LC.match(all('item'), name, matchCtx(pool, opts && opts.leftovers)).items;
 }
 function hasWords(hay, needle) { return needle && (' ' + hay + ' ').indexOf(' ' + needle + ' ') >= 0; }
 /* one row per pack: the same thing from two brands is two rows. Label: "Pasta · Napolina" */
@@ -1099,6 +1115,12 @@ function shopPreviewBlock() {
 
 /* ═══════════ v2.06: Today = stats + today's meals (left), the week's recipes with stock check (right) ═══════════ */
 function mealDay(m) { return m.eatenOn || m.day || ''; }   /* eatenOn is written by chat once migration 012 is live; older meals fall back to day */
+/* v2.09: pantry lines are never counted, only "have it" / "ran out" (an item at 0) / "not in stock" */
+function pantryState(name) {
+  if (matchStock(name, { leftovers: true }).length) return 'have';
+  var ran = all('item').some(function (i) { return i.kind !== 'pet' && i.kind !== 'leftover' && !isBox(i.loc) && !(num(i.qty) > 0) && LC.match([Object.assign({}, i, { qty: 1 })], name, matchCtx('kitchen')).items.length; });
+  return ran ? 'out' : 'none';
+}
 function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'none', miss:n}; the same stock is shared out across the planned meals in order */
   var pool = {}, out = {};
   function have(i) { if (pool[i.id] == null) pool[i.id] = num(i.qty); return pool[i.id]; }   /* what is left of each pack, in the pack's own unit */
@@ -1107,10 +1129,11 @@ function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'n
     if (mm.status !== 'planned') return;
     if (isLeftoverMeal(mm)) { out[mm.id] = { state: 'left', miss: 0 }; return; }
     var r = mm.recipeId && get(mm.recipeId); if (!r) { out[mm.id] = { state: 'none', miss: 0 }; return; }
-    var scale = num(mm.portions) && num(r.servings) ? num(mm.portions) / num(r.servings) : 1, miss = 0, chk = 0, mlist = [], clist = [];
+    var scale = num(mm.portions) && num(r.servings) ? num(mm.portions) / num(r.servings) : 1, miss = 0, chk = 0, mlist = [], clist = [], plist = [], pseen = {};
     (r.ingredients || []).forEach(function (g) {
-      if (g.optional || g.pantry || !g.name) return;
-      var need = num(g.qty) * scale, ms = matchStock(g.name);
+      if (g.optional || !g.name) return;
+      if (g.pantry) { var ps = pantryState(g.name); if (ps !== 'have' && !/^(boiling |hot |cold )?water$/.test(norm(g.name)) && !pseen[norm(g.name)]) { pseen[norm(g.name)] = 1; plist.push({ name: g.name, out: ps === 'out' }); } return; }
+      var need = num(g.qty) * scale, ms = matchStock(g.name, { leftovers: true });
       if (!ms.length) { miss++; mlist.push({ name: g.name, qty: need, unit: g.unit }); return; }
       var same = ms.filter(function (i) { return amtAs(i, g.unit) != null; });
       if (!same.length) { chk++; clist.push(g.name); return; }
@@ -1119,7 +1142,7 @@ function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'n
       if (tot + 0.0001 >= need) { var left = need; same.forEach(function (i) { var a = amtAs(i, g.unit), take = Math.min(a, left); if (take > 0) { pool[i.id] = Math.max(0, have(i) - itemQtyIn(i, take, g.unit)); left -= take; } }); }
       else { same.forEach(function (i) { pool[i.id] = 0; }); miss++; mlist.push({ name: g.name, qty: round1(need - tot), unit: g.unit, part: tot > 0.0001 }); }
     });
-    out[mm.id] = { state: miss ? 'miss' : chk ? 'check' : 'ok', miss: miss, chk: chk, mlist: mlist, clist: clist, rid: r.id };
+    out[mm.id] = { state: miss ? 'miss' : chk ? 'check' : 'ok', miss: miss, chk: chk, mlist: mlist, clist: clist, plist: plist, rid: r.id };
   });
   return out;
 }
@@ -1137,7 +1160,7 @@ function statTile(num_, label, act, v, warn) {
 function todayStats(mon, meals, avail) {
   var t = todayStr(), tm = meals.filter(function (m) { return mealDay(m) === t; }), eatenT = tm.filter(function (m) { return m.status === 'cooked' || m.status === 'out'; }).length;
   var done = meals.filter(function (m) { return m.status === 'cooked' || m.status === 'out'; }).length;
-  var open = all('shop').filter(function (x) { return !x.ticked; }).length, nd = weekNeeds(), todo = nd.filter(function (x) { return !x.onList; }).length;
+  var open = all('shop').filter(function (x) { return !x.ticked; }).length, nd = weekNeeds(), todo = nd.filter(function (x) { return !x.onList && !x.check; }).length;
   var off = useSoon(2, true).length, lo = leftoverList().length;
   return '<section style="padding:10px;border:1px dashed var(--border);background:rgba(255,255,255,.35);margin:0 0 18px"><p class="lbl" style="margin:0 0 8px;border:0">This week at a glance</p><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">' +
     statTile(eatenT + ' of ' + tm.length, 'meals eaten today', 'tab', 'today') +
@@ -1195,8 +1218,10 @@ function todayRight(mon, meals, avail) {
         return '<div class="row small" style="padding:3px 0;align-items:center"><span><b>' + esc(x.name) + '</b> <span class="mut">' + esc(fmtQty(x.qty, x.unit)) + (x.part ? ' more (some in stock)' : '') + '</span></span>' + act + '</div>';
       }).join('');
       if (worst && worst.clist && worst.clist.length) body += '<p class="mut small" style="margin:6px 0 2px;font-weight:700">Check stock (units differ)</p><div class="small">' + worst.clist.map(esc).join(', ') + '</div>';
+      var pbody = ''; if (worst && worst.plist && worst.plist.length) pbody = '<p class="mut small" style="margin:6px 0 2px;font-weight:700">Pantry: not in stock</p><div class="small">' + worst.plist.map(function (x) { return esc(x.name) + (x.out ? ' <span class="mut">(ran out)</span>' : ''); }).join(', ') + '</div>';
       if (worst && !body) body = '<p class="small t-green" style="margin:6px 0 0">' + (worst.state === 'left' ? 'Uses leftovers.' : worst.state === 'none' ? 'No recipe linked.' : 'Everything is in stock.') + '</p>';
       if (!pend.length) body = '<p class="mut small" style="margin:6px 0 0">Nothing left to check: ' + (done ? done + ' eaten' : 'none planned') + '.</p>';
+      if (pend.length) body += pbody;
       body += '<div class="btns" style="margin:8px 0 2px">' + (first.recipeId && get(first.recipeId) ? '<button class="btn alt sm" data-act="recipeOpen" data-id="' + esc(first.recipeId) + '">Open recipe</button>' : '') + '<button class="btn alt sm" data-act="mealOpen" data-id="' + esc(openId) + '" data-v="' + mon + '">Meal details</button></div>';
       h += '<details class="fold" data-tk="' + esc(tk) + '"' + (ui.todayOpen && ui.todayOpen[tk] ? ' open' : '') + ' style="margin:0;padding:0;border-top:0;border-bottom:1px dashed var(--sep)"><summary style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;text-transform:none;letter-spacing:0;font-size:15px;padding:8px 0"><span style="min-width:0"><b>' + esc(nm) + '</b>' + (isOut && first.where && nm.indexOf(first.where) < 0 ? ' <span class="mut small">' + esc(first.where) + '</span>' : '') + '<span class="mut small" style="display:block;font-weight:400">' + sub + '</span></span>' + tag + '</summary><div style="padding:0 0 8px">' + body + '</div></details>';
     });
@@ -1386,18 +1411,20 @@ function weekNeeds() {
   var out = [];
   Object.keys(need).forEach(function (k) {
     var n = need[k], baseU = unitBase(n.unit)[0], have = 0;
-    matchStock(n.name).forEach(function (i) { var a = itemAmountAs(i, n.unit); if (a != null) have += toBase(a, n.unit).q; });   /* v2.08: pack sizes count (3 tins of 400 g = 1200 g) */
+    var ms = matchStock(n.name, { leftovers: true }), comparable = 0;
+    ms.forEach(function (i) { var a = itemAmountAs(i, n.unit); if (a != null) { have += toBase(a, n.unit).q; comparable++; } });   /* v2.08: pack sizes count (3 tins of 400 g = 1200 g); v2.09: leftovers count */
     var buy = n.q - have; if (buy <= 0.0001) return;
-    out.push({ key: k, name: n.name, qty: round1(fromBase(buy, n.unit)), unit: n.unit, aisle: n.aisle, why: n.why.join('; '), onList: !!listed[norm(n.name)] });
+    var chkOnly = ms.length && !comparable;   /* v2.09: the name matches but the units cannot be compared: say check, not missing */
+    out.push({ check: !!chkOnly, key: k, name: n.name, qty: round1(fromBase(buy, n.unit)), unit: n.unit, aisle: n.aisle, why: n.why.join('; '), onList: !!listed[norm(n.name)] });
   });
   return out.sort(function (a, b) { return (a.aisle < b.aisle ? -1 : a.aisle > b.aisle ? 1 : a.name < b.name ? -1 : 1); });
 }
 function needBlock() {
-  var nd = weekNeeds(), todo = nd.filter(function (x) { return !x.onList; });
+  var nd = weekNeeds(), todo = nd.filter(function (x) { return !x.onList && !x.check; });
   var h = '<details class="fold" style="margin:0 0 14px"' + (ui.needOpen ? ' open' : '') + ' id="needBox"><summary>Missing for this week\'s dishes · ' + todo.length + (nd.length > todo.length ? ' (' + (nd.length - todo.length) + ' already listed)' : '') + '</summary>';
   if (!nd.length) h += '<p class="empty small">Everything planned this week is covered by stock.</p>';
   nd.forEach(function (x, k) {
-    h += '<div class="row"><span class="grow"><b>' + esc(x.name) + '</b> <span class="mut small">' + esc(fmtQty(x.qty, x.unit)) + '</span><div class="mut small">' + esc(x.why) + '</div></span>' + (x.onList ? '<span class="tag t-green">On list</span>' : '<button class="btn alt sm" data-act="needAdd" data-v="' + k + '">+ Add</button>') + '</div>';
+    h += '<div class="row"><span class="grow"><b>' + esc(x.name) + '</b> <span class="mut small">' + esc(fmtQty(x.qty, x.unit)) + '</span><div class="mut small">' + esc(x.why) + '</div></span>' + (x.check ? '<span class="tag t-mut">check stock</span>' : x.onList ? '<span class="tag t-green">On list</span>' : '<button class="btn alt sm" data-act="needAdd" data-v="' + k + '">+ Add</button>') + '</div>';
   });
   if (todo.length) h += '<div class="btns" style="margin-top:8px"><button class="btn sm" data-act="needAdd" data-v="all">Add all ' + todo.length + '</button></div>';
   return h + '</details>';
@@ -1634,7 +1661,7 @@ ACT.useDo = function (e, v) {
 ACT.needAdd = function (e, v) {
   var nd = weekNeeds(), mon = mondayOf(todayStr()), n = 0;
   nd.forEach(function (x, k) {
-    if (x.onList || (v !== 'all' && String(k) !== String(v))) return;
+    if (x.onList || x.check || (v !== 'all' && String(k) !== String(v))) return;
     var id = 'shop_wk_' + mon + '_' + x.key.replace(/[^a-z0-9|]+/g, '_').replace(/\|/g, '_'), ex = store.recs[id];
     if (ex && !ex._deleted) return;   // adding twice never doubles the quantity
     put({ id: id, name: x.name, qty: x.qty, unit: x.unit, aisle: x.aisle, why: x.why, origin: 'week', shop: '', ticked: false }); n++;
@@ -1947,6 +1974,18 @@ var LarderTests = (function () {
       eq(names(LC.match([lot({ name: 'Peanut butter' })], 'butter', ctx())), [], 'butter / peanut butter');
       eq(names(LC.match([lot({ name: 'Butter' })], 'peanut butter', ctx())), [], 'peanut butter / butter');
       eq(names(LC.match([lot({ name: 'Chicken' })], 'chicken stock', ctx())), [], 'chicken stock / chicken');
+    }],
+    ['1c v2.09 singular/plural, accents, guards', function () {
+      eq(names(LC.match([lot({ name: 'Onions Large' }), lot({ name: 'Red onions' })], 'Onion', ctx())), ['Onions Large'], 'onion / onions large, not red onions');
+      eq(names(LC.match([lot({ name: 'Red onions' })], 'Red onion', ctx())), ['Red onions'], 'red onion / red onions');
+      eq(names(LC.match([lot({ name: 'Tomato Puree' })], 'Tomato purée', ctx())), ['Tomato Puree'], 'accents');
+      eq(names(LC.match([lot({ name: 'Peanut butter' })], 'Peanuts', ctx())), [], 'peanuts / peanut butter');
+      eq(names(LC.match([lot({ name: 'Onion Granules', loc: 'spices' })], 'Onion', ctx())), [], 'onion / onion granules');
+      eq(names(LC.match([lot({ name: 'White Pepper Ground', loc: 'spices' })], 'Peppers', ctx())), [], 'peppers / white pepper ground');
+      eq(names(LC.match([lot({ name: 'Eggs' })], 'Dried egg noodles', ctx())), [], 'dried egg noodles / eggs');
+      eq(names(LC.match([lot({ name: 'Brisket', kind: 'leftover' })], 'Brisket', ctx())), [], 'leftovers only when asked');
+      eq(names(LC.match([lot({ name: 'Brisket', kind: 'leftover' })], 'Brisket', ctx({ leftovers: true }))), ['Brisket'], 'leftovers when asked');
+      eq(unitBase('')[0], 'each', 'blank unit is each');
     }],
     ['2 Alias matching', function () {
       var st = [lot({ name: 'Spaghetti', qty: 500, unit: 'g' }), lot({ name: 'Penne', qty: 500, unit: 'g' })];
