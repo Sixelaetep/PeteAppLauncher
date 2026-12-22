@@ -336,9 +336,9 @@ function itemAmountAs(i, unit) {     // how much of the item there is, in `unit`
 }
 /* v2.13: leftovers are single-person portions: every 2 is a meal for two (Pete and Lex), an odd one is a lunch for one. Worked out, never stored. */
 function leftCover(q) {
-  q = num(q); var meals = Math.floor(q / 2 + 1e-9), rest = q - 2 * meals, lunch = rest >= 0.99;
-  if (!meals && !lunch) return 'less than a portion';
-  return (meals ? meals + (meals === 1 ? ' meal' : ' meals') + ' for two' : '') + (meals && lunch ? ' and ' : '') + (lunch ? '1 lunch for one' : '');
+  q = num(q); var meals = Math.floor(q / 2 + 1e-9), rest = q - 2 * meals, lunch = rest >= 0.99, half = rest - (lunch ? 1 : 0) >= 0.4;
+  if (!meals && !lunch) return half ? 'half a portion' : 'less than a portion';
+  return (meals ? meals + (meals === 1 ? ' meal' : ' meals') + ' for two' : '') + (meals && lunch ? ' and ' : '') + (lunch ? '1 lunch for one' : '') + (half ? ' and half a portion spare' : '');
 }
 function fmtItemQty(i) { return fmtQty(i.qty, i.unit) + (i.kind === 'leftover' && /^portions?$/i.test(i.unit || '') ? ' · ' + leftCover(i.qty) : '') + (num(i.packSize) ? ' · ' + fmtQty(i.packSize, i.packUnit) + ' each' : ''); }
 function parsePack(s) { var m = String(s || '').trim().toLowerCase().match(/^([\d.]+)\s*(kg|g|ml|l|cl)$/); if (!m) return null; var q = num(m[1]), u = m[2]; if (u === 'kg') { q *= 1000; u = 'g'; } if (u === 'l') { q *= 1000; u = 'ml'; } if (u === 'cl') { q *= 10; u = 'ml'; } return { q: q, u: u }; }
@@ -1126,9 +1126,10 @@ function shopPreviewBlock() {
 function mealDay(m) { return m.eatenOn || m.day || ''; }   /* eatenOn is written by chat once migration 012 is live; older meals fall back to day */
 /* v2.13: "I have enough" is remembered on the week meal with a snapshot of the matched stock; it stops counting the moment that stock, the recipe or the meal's status changes */
 function chkSnap(ms) { return ms.map(function (i) { return { key: i.id, qty: num(i.qty) }; }).sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; }); }
-function haveOkValid(mm, name, ms) {
+function haveOkValid(mm, name, ms, need) {   /* need = {q, u} in base units: if the meal now needs more than when Pete said "enough", ask again */
   var k = norm(name), h = (mm.haveOk || []).filter(function (x) { return x.name === k; })[0];
   if (!h || mm.status !== 'planned' || (h.rid || '') !== (mm.recipeId || '')) return false;
+  if (need && (!h.need || h.need.u !== need.u || need.q > num(h.need.q) + 1e-9)) return false;
   var cur = chkSnap(ms), old = h.items || []; if (cur.length !== old.length) return false;
   return cur.every(function (c, j) { return c.key === old[j].key && Math.abs(c.qty - num(old[j].qty)) < 1e-9; });
 }
@@ -1153,7 +1154,7 @@ function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'n
       var need = num(g.qty) * scale, ms = matchStock(g.name, { leftovers: true });
       if (!ms.length) { miss++; mlist.push({ name: g.name, qty: need, unit: g.unit }); return; }
       var same = ms.filter(function (i) { return amtAs(i, g.unit) != null; });
-      if (!same.length) { if (haveOkValid(mm, g.name, ms)) { oklist.push(g.name); return; } chk++; clist.push({ name: g.name, qty: need, unit: g.unit }); return; }
+      if (!same.length) { if (haveOkValid(mm, g.name, ms, toBase(need, g.unit))) { oklist.push(g.name); return; } chk++; clist.push({ name: g.name, qty: need, unit: g.unit }); return; }
       if (need <= 0) return;
       var tot = 0; same.forEach(function (i) { tot += amtAs(i, g.unit); });
       if (tot + 0.0001 >= need) { var left = need; same.forEach(function (i) { var a = amtAs(i, g.unit), take = Math.min(a, left); if (take > 0) { pool[i.id] = Math.max(0, have(i) - itemQtyIn(i, take, g.unit)); left -= take; } }); }
@@ -1429,7 +1430,7 @@ function weekNeeds() {
     (r.ingredients || []).forEach(function (g) {
       if (g.optional || g.pantry || !g.name) return;
       var key = norm(g.name) + '|' + unitBase(g.unit)[0], n = need[key] || (need[key] = { name: g.name, q: 0, unit: g.unit, aisle: g.aisle || guessAisle(g.name), why: [] });
-      n.q += toBase(num(g.qty) * scale, g.unit).q; if (n.why.indexOf(r.name) < 0) n.why.push(r.name); (n.meals = n.meals || []).push(mm);
+      n.q += toBase(num(g.qty) * scale, g.unit).q; if (n.why.indexOf(r.name) < 0) n.why.push(r.name); (n.meals = n.meals || []).push({ m: mm, need: toBase(num(g.qty) * scale, g.unit) });
     });
   });
   var listed = {}; all('shop').forEach(function (x) { if (!x.ticked) listed[norm(x.name)] = 1; });
@@ -1440,7 +1441,7 @@ function weekNeeds() {
     ms.forEach(function (i) { var a = itemAmountAs(i, n.unit); if (a != null) { have += toBase(a, n.unit).q; comparable++; } });   /* v2.08: pack sizes count (3 tins of 400 g = 1200 g); v2.09: leftovers count */
     var buy = n.q - have; if (buy <= 0.0001) return;
     var chkOnly = ms.length && !comparable;
-    if (chkOnly && (n.meals || []).length && n.meals.every(function (m) { return haveOkValid(m, n.name, ms); })) return;   /* Pete said he has enough, and nothing has changed since */   /* v2.09: the name matches but the units cannot be compared: say check, not missing */
+    if (chkOnly && (n.meals || []).length && n.meals.every(function (x) { return haveOkValid(x.m, n.name, ms, x.need); })) return;   /* Pete said he has enough, and nothing has changed since */   /* v2.09: the name matches but the units cannot be compared: say check, not missing */
     out.push({ check: !!chkOnly, key: k, name: n.name, qty: round1(fromBase(buy, n.unit)), unit: n.unit, aisle: n.aisle, why: n.why.join('; '), onList: !!listed[norm(n.name)] });
   });
   return out.sort(function (a, b) { return (a.aisle < b.aisle ? -1 : a.aisle > b.aisle ? 1 : a.name < b.name ? -1 : 1); });
@@ -1840,6 +1841,12 @@ NEWSHEET.meal = function (s) {
   return h;
 };
 /* v2.13: Larder can't tell whether the stock covers a recipe line (units differ): ask, and remember the answer */
+/* units offered for "how big is one pack": the size already saved (never changed unless Pete picks another), the recipe's own unit, then g, ml, each */
+function packUnits(i, recipeUnit) {
+  var out = [], ru = String(recipeUnit || '').trim(), b = unitBase(ru)[0];
+  [num(i.packSize) ? i.packUnit : '', b === 'g' || b === 'ml' ? b : ru, 'g', 'ml', 'each'].forEach(function (u) { u = String(u || '').trim(); if (u && out.map(function (x) { return x.toLowerCase(); }).indexOf(u.toLowerCase()) < 0) out.push(u); });
+  return out;
+}
 function chkCtx(s) {
   var m = weekMeals(s.mon).filter(function (x) { return x.id === s.mid; })[0], r = m && m.recipeId && get(m.recipeId); if (!m || !r) return null;
   var g = (r.ingredients || []).filter(function (x) { return norm(x.name) === norm(s.name); })[0]; if (!g) return null;
@@ -1851,11 +1858,11 @@ NEWSHEET.chk = function (s) {
   var h = sheetHead(esc(c.g.name), 'Check stock · ' + esc(mealName(c.m)));
   h += '<p style="margin:0 0 10px">' + esc(c.r.name) + ' needs <b>' + esc(fmtQty(c.need, c.g.unit)) + '</b> ' + esc(c.g.name) + (c.g.unit ? '' : '') + '. Larder can\'t compare that with what is in stock:</p>';
   if (!c.ms.length) h += '<p class="empty small">Nothing in stock matches that name.</p>';
-  var ru = unitBase(c.g.unit)[0], defU = ru === 'g' || ru === 'ml' ? ru : 'each';
+  var ru = unitBase(c.g.unit)[0], defU = ru === 'g' || ru === 'ml' ? ru : (String(c.g.unit || '').trim() || 'each');   /* the recipe's own word (slice, clove) when it is not a weight or volume */
   c.ms.forEach(function (i, k) {
     var inPacks = ['g', 'ml'].indexOf(unitBase(i.unit)[0]) < 0;
     h += '<div class="box" style="margin:0 0 8px;padding:10px"><div class="row" style="min-height:0;padding:0"><span class="grow"><b>' + esc(i.name) + '</b> <span class="mut small">' + esc(fmtItemQty(i)) + ' · ' + esc(locName(i.loc)) + '</span></span><button class="btn alt sm" data-act="chkNot" data-id="' + esc(i.id) + '" data-n="' + esc(c.g.name) + '">Not this item</button></div>';
-    if (inPacks) h += '<div class="small" style="margin-top:8px">How big is one ' + esc(i.unit || 'each') + '?</div><div class="grid3" style="align-items:end"><div><input type="number" inputmode="decimal" id="chkPS' + k + '" value="' + esc(num(i.packSize) || '') + '" placeholder="e.g. 400"></div><div><select id="chkPU' + k + '">' + [['g', 'g'], ['ml', 'ml'], ['each', 'each']].map(function (u) { return opt(u[0], u[1], num(i.packSize) && i.packUnit ? unitBase(i.packUnit)[0] : defU); }).join('') + '</select></div><div><button class="btn sm" data-act="chkPack" data-id="' + esc(i.id) + '" data-k="' + k + '">Save size</button></div></div><p class="mut small" style="margin:4px 0 0">Saved on this stock item, so it never asks again.</p>';
+    if (inPacks) h += '<div class="small" style="margin-top:8px">How big is one ' + esc(i.unit || 'each') + '?</div><div class="grid3" style="align-items:end"><div><input type="number" inputmode="decimal" id="chkPS' + k + '" value="' + esc(num(i.packSize) || '') + '" placeholder="e.g. 400"></div><div><select id="chkPU' + k + '">' + packUnits(i, c.g.unit).map(function (u) { return opt(u, u, num(i.packSize) && i.packUnit ? i.packUnit : (u === defU ? u : '')); }).join('') + '</select></div><div><button class="btn sm" data-act="chkPack" data-id="' + esc(i.id) + '" data-k="' + k + '">Save size</button></div></div><p class="mut small" style="margin:4px 0 0">Saved on this stock item, so it never asks again.</p>';
     h += '</div>';
   });
   h += '<p class="mut small" style="margin:10px 0 4px">Or just say, for this meal:</p><div class="btns"><button class="btn grow" data-act="chkEnough" data-mid="' + esc(s.mid) + '" data-mon="' + esc(s.mon) + '" data-n="' + esc(c.g.name) + '">I have enough</button><button class="btn alt grow" data-act="chkShort" data-mid="' + esc(s.mid) + '" data-mon="' + esc(s.mon) + '" data-n="' + esc(c.g.name) + '">Not enough: add to list</button></div>';
@@ -1880,17 +1887,24 @@ ACT.chkEnough = function (e, v, el) {
   var k = norm(c.g.name), snap = chkSnap(c.ms), rid = c.m.recipeId || '';
   editWeek(el.getAttribute('data-mon'), function (meals) {
     var m = meals.filter(function (x) { return x.id === c.m.id; })[0]; if (!m) return;
-    m.haveOk = (m.haveOk || []).filter(function (x) { return x.name !== k; }).concat({ name: k, rid: rid, items: snap, at: nowISO() });
+    m.haveOk = (m.haveOk || []).filter(function (x) { return x.name !== k; }).concat({ name: k, rid: rid, items: snap, need: toBase(c.need, c.g.unit), at: nowISO() });
   });
   chkDone('Got it: enough ' + c.g.name + ' for this meal');
 };
+/* v2.13: what the shopping list already holds for a name (chat or Pete may have added it by hand under any id): an open line = already listed; a hand-ticked line = just bought; otherwise add a new line (an import-closed line stays closed so undoing that import is untouched) */
+function shopStateFor(name) {
+  var k = norm(name), ls = all('shop').filter(function (x) { return norm(x.name) === k; });
+  if (ls.some(function (x) { return !x.ticked; })) return 'open';
+  if (ls.some(function (x) { return x.ticked && !(x.importRef && x.importClosed); })) return 'held';
+  return 'new';
+}
+function freeShopId(id) { var ex = store.recs[id]; return !ex || ex._deleted ? id : id + '_' + Date.now().toString(36); }
 ACT.chkShort = function (e, v, el) {
   var mon = el.getAttribute('data-mon'), c = chkCtx({ mon: mon, mid: el.getAttribute('data-mid'), name: el.getAttribute('data-n') }); if (!c) return;
-  var key = norm(c.g.name) + '|' + unitBase(c.g.unit)[0], id = 'shop_wk_' + mon + '_' + key.replace(/[^a-z0-9|]+/g, '_').replace(/\|/g, '_'), ex = store.recs[id];
-  var held = ex && !ex._deleted && ex.ticked && !(ex.importRef && ex.importClosed);   /* ticked by hand and not yet added to stock: it is just bought, so leave the tick alone */
-  var isOpen = ex && !ex._deleted && !ex.ticked;   /* an import-closed or deleted line comes back as a fresh open line: it no longer belongs to the import, so undoing that import leaves it alone */
+  var key = norm(c.g.name) + '|' + unitBase(c.g.unit)[0], id = 'shop_wk_' + mon + '_' + key.replace(/[^a-z0-9|]+/g, '_').replace(/\|/g, '_');
+  var sst = shopStateFor(c.g.name), held = sst === 'held', isOpen = sst === 'open';   /* by name, not only by id: chat or Pete may have added "Milk, 2 bottles" already */
   if (held) { chkDone(c.g.name + ' is ticked: add it to stock first'); return; }
-  if (!isOpen) put({ id: id, name: c.g.name, qty: round1(c.need), unit: c.g.unit, aisle: c.g.aisle || guessAisle(c.g.name), why: c.r.name, origin: 'week', shop: '', ticked: false });
+  if (!isOpen) put({ id: freeShopId(id), name: c.g.name, qty: round1(c.need), unit: c.g.unit, aisle: c.g.aisle || guessAisle(c.g.name), why: c.r.name, origin: 'week', shop: '', ticked: false });
   var k = norm(c.g.name);
   if ((c.m.haveOk || []).some(function (x) { return x.name === k; })) editWeek(mon, function (meals) { var m = meals.filter(function (x) { return x.id === c.m.id; })[0]; if (m) m.haveOk = (m.haveOk || []).filter(function (x) { return x.name !== k; }); });
   chkDone(isOpen ? c.g.name + ' is already on the list' : 'Added ' + c.g.name + ' to the list');
@@ -1991,8 +2005,10 @@ ACT.needAdd = function (e, v) {
   var nd = weekNeeds(), mon = mondayOf(todayStr()), n = 0, held = 0;
   nd.forEach(function (x, k) {
     if (x.onList || x.check || (v !== 'all' && String(v).split(',').indexOf(String(k)) < 0)) return;
-    var id = 'shop_wk_' + mon + '_' + x.key.replace(/[^a-z0-9|]+/g, '_').replace(/\|/g, '_'), ex = store.recs[id];
-    if (ex && !ex._deleted && (!ex.ticked || !(ex.importRef && ex.importClosed))) { if (ex.ticked) held++; return; }   // adding twice never doubles the quantity; a hand-ticked line stays ticked (just bought); an import-closed one comes back as a fresh open line
+    var sst = shopStateFor(x.name);   // by name: adding twice never doubles it, whatever id chat or Pete used; a hand-ticked line stays ticked (just bought); an import-closed one is left closed and a new open line is added
+    if (sst === 'held') { held++; return; }
+    if (sst === 'open') return;
+    var id = freeShopId('shop_wk_' + mon + '_' + x.key.replace(/[^a-z0-9|]+/g, '_').replace(/\|/g, '_'));
     put({ id: id, name: x.name, qty: x.qty, unit: x.unit, aisle: x.aisle, why: x.why, origin: 'week', shop: '', ticked: false }); n++;
   });
   ui.needOpen = true; render(); publishCard(); toast(n ? n + ' added to the list' : held ? 'Ticked on the list: add it to stock first' : 'Already on the list');
