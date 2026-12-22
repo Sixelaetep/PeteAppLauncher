@@ -9,7 +9,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v2.03</title>
+<title>Larder v2.04</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -217,7 +217,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.03';
+var PAL_APP_VERSION = '2.04';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -250,6 +250,7 @@ var ICONS = {
   plan: '<rect x="3" y="5" width="18" height="16" rx="1"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   shop: '<path d="M4 9h16l-2 11H6z"/><path d="M9 9l3-6 3 6"/>',
   stock: '<path d="M6 4h12v3H6z"/><path d="M5 7h14v13H5z"/><path d="M9 12h6"/>',
+  insights: '<path d="M5 20V11M12 20V4M19 20v-6"/>',
   recipes: '<path d="M4 4h7a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4z"/><path d="M20 4h-5a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h5z"/>'
 };
 
@@ -489,7 +490,7 @@ var DEFAULT_SETTINGS = {
   fridgeDays: 3, expiryWarnDays: 60, useSoonDays: 2,
   pets: [{ id: 'luna', name: 'Luna', g: 135 }, { id: 'eddie', name: 'Eddie', g: 65 }]   // fed twice a day (breakfast, dinner), grams a serving
 };
-var TABS = [['today', 'Today'], ['useup', 'Use up'], ['shop', 'Shop'], ['stock', 'Stock'], ['recipes', 'Recipes']];
+var TABS = [['today', 'Today'], ['useup', 'Use up'], ['shop', 'Shop'], ['stock', 'Stock'], ['recipes', 'Recipes'], ['insights', 'Insights']];
 
 /* ═══════════ store ═══════════
    recs: id -> record (may carry _deleted). pending: ids written here and not yet confirmed in the cloud.
@@ -1097,6 +1098,78 @@ VIEWS.today = function () {
   var left = weekBlock(mon);
   var right = leftoversBlock() + goingOffBlock() + shopPreviewBlock() + petBlock();
   if (isDesk()) m += '<div class="cols c2d"><div>' + left + '</div><div>' + right + '</div></div>'; else m += left + right;
+  return { main: m, pane: '', nopane: true };
+};
+
+/* ═══════════ v2.04: Insights (read-only, counted from past meals only) ═══════════ */
+function outTypeOf(m) {   /* typed meals use outType; older ones are read from the text and venue */
+  if (m.outType) return m.outType;
+  if (/take-?away/i.test((m.text || '') + ' ' + (m.note || ''))) return 'takeaway';
+  return m.where ? 'restaurant' : 'unknown';
+}
+var OUT_LBL = { restaurant: 'Restaurant', takeaway: 'Takeaway', other: 'Other', unknown: 'Not typed' };
+var INS_COL = { home: 'var(--green)', restaurant: 'var(--blue)', takeaway: 'var(--amber)', other: 'var(--acc)', unknown: 'var(--mut)', skipped: 'var(--red)' };
+function insightsData() {
+  var t = todayStr(), weeks = all('week'), rows = [], first = null;
+  weeks.forEach(function (w) {
+    (w.meals || []).forEach(function (m) {
+      if (!m.day || m.day >= t) return;               /* only days that have passed */
+      if (!first || m.day < first) first = m.day;
+      var kind = m.status === 'cooked' ? 'home' : m.status === 'out' ? outTypeOf(m) : m.status === 'skipped' ? 'skipped' : 'unlogged';
+      rows.push({ m: m, wk: mondayOf(m.day), kind: kind });
+    });
+  });
+  return { rows: rows, first: first, t: t };
+}
+VIEWS.insights = function () {
+  var D = insightsData(), rows = D.rows.filter(function (r) { return r.kind !== 'unlogged'; });
+  var m = head('Insights', 'Counted from meals on days that have passed. Nothing here changes your data.');
+  var wkSet = {}; rows.forEach(function (r) { wkSet[r.wk] = 1; });
+  var nWeeks = Object.keys(wkSet).length, enough = rows.length >= 10 && nWeeks >= 2;
+  var unl = D.rows.length - rows.length, untyped = rows.filter(function (r) { return r.kind === 'unknown'; }).length;
+  m += '<section class="sec box"><p class="lbl">About these numbers</p><p style="margin:0">' + (D.first ? 'Counting since <b>' + fmtD(D.first, true) + '</b> (the first plan): <b>' + rows.length + '</b> meals so far over ' + nWeeks + ' week' + (nWeeks === 1 ? '' : 's') + '.' : 'No past meals are recorded yet.') + '</p>' +
+    (enough ? '' : '<p class="mut small" style="margin:6px 0 0">Still building up: plain counts only for now. Percentages and patterns appear once there are 10 meals over 2 weeks.</p>') +
+    (unl ? '<p class="mut small" style="margin:6px 0 0">' + unl + ' past planned meal' + (unl === 1 ? '' : 's') + ' never marked done, skipped or out, so left out.</p>' : '') +
+    (untyped ? '<p class="mut small" style="margin:6px 0 0">' + untyped + ' meal' + (untyped === 1 ? '' : 's') + ' out ' + (untyped === 1 ? 'has' : 'have') + ' no type (restaurant, takeaway or other) yet: ask Claude to set them.</p>' : '') + '</section>';
+  if (!rows.length) return { main: m, pane: '', nopane: true };
+  /* 1. week by week */
+  var wks = Object.keys(wkSet).sort().reverse().slice(0, 8);
+  m += '<section class="sec"><p class="lbl">Week by week <span class="mut small">(latest ' + wks.length + ')</span></p>';
+  var KEYS = ['home', 'restaurant', 'takeaway', 'other', 'unknown', 'skipped'], KL = { home: 'cooked at home', restaurant: 'restaurant', takeaway: 'takeaway', other: 'other out', unknown: 'out, not typed', skipped: 'skipped' };
+  wks.forEach(function (wk) {
+    var c = {}; KEYS.forEach(function (k) { c[k] = 0; }); var tot = 0;
+    rows.forEach(function (r) { if (r.wk === wk) { c[r.kind]++; tot++; } });
+    m += '<div style="margin:10px 0"><div style="display:flex;justify-content:space-between"><b>Week of ' + fmtD(wk, true) + '</b><span class="mut small">' + tot + ' meal' + (tot === 1 ? '' : 's') + '</span></div><div style="display:flex;height:12px;border:1px solid var(--ink);border-radius:2px;overflow:hidden;margin-top:4px" role="img" aria-label="' + esc(KEYS.filter(function (k) { return c[k]; }).map(function (k) { return c[k] + ' ' + KL[k]; }).join(', ')) + '">' +
+      KEYS.filter(function (k) { return c[k]; }).map(function (k) { return '<span style="flex:' + c[k] + ';background:' + INS_COL[k] + '"></span>'; }).join('') + '</div><div class="mut small" style="margin-top:3px">' +
+      KEYS.filter(function (k) { return c[k]; }).map(function (k) { return '<span style="white-space:nowrap"><span style="display:inline-block;width:9px;height:9px;background:' + INS_COL[k] + ';margin-right:4px"></span>' + c[k] + ' ' + KL[k] + '</span>'; }).join(' · ') + '</div></div>';
+  });
+  m += '</section>';
+  /* 2. eating out */
+  var outs = rows.filter(function (r) { return r.m.status === 'out'; }).sort(function (a, b) { return a.m.day < b.m.day ? 1 : -1; });
+  m += '<section class="sec"><p class="lbl">Eating out and takeaways <span class="mut small">(' + outs.length + ' of ' + rows.length + ' meals' + (enough && rows.length ? ', ' + Math.round(100 * outs.length / rows.length) + '%' : '') + ')</span></p>';
+  if (!outs.length) m += '<p class="empty small">None so far.</p>';
+  else {
+    m += '<div class="btns" style="gap:6px;margin-bottom:6px">' + ['restaurant', 'takeaway', 'other', 'unknown'].map(function (k) { var n = outs.filter(function (r) { return r.kind === k; }).length; return n ? '<span class="chip t-mut">' + OUT_LBL[k] + ' ' + n + '</span>' : ''; }).join('') + '</div>';
+    m += '<div class="btns" style="gap:6px;margin-bottom:6px">' + MEALS.map(function (ml) { var n = outs.filter(function (r) { return r.m.meal === ml[0]; }).length; return n ? '<span class="chip t-mut">' + ml[1] + ' ' + n + '</span>' : ''; }).join('') + '</div>';
+    outs.slice(0, 6).forEach(function (r) { m += '<div class="row"><span class="grow"><b>' + esc(mealName(r.m)) + '</b>' + (r.m.where && mealName(r.m).indexOf(r.m.where) < 0 ? ' <span class="mut small">' + esc(r.m.where) + '</span>' : '') + '</span><span class="mut small" style="white-space:nowrap">' + fmtD(r.m.day, true) + ' · ' + OUT_LBL[r.kind] + '</span></div>'; });
+  }
+  m += '</section>';
+  /* 3. recipes cooked */
+  var cnt = {}, last = {};
+  rows.forEach(function (r) { if (r.m.status === 'cooked' && r.m.recipeId && get(r.m.recipeId)) { cnt[r.m.recipeId] = (cnt[r.m.recipeId] || 0) + 1; if (!last[r.m.recipeId] || r.m.day > last[r.m.recipeId]) last[r.m.recipeId] = r.m.day; } });
+  var ids = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a] || (last[b] < last[a] ? -1 : 1); });
+  var recs = all('recipe').filter(function (r) { return !r.emergency; }), tried = ids.length, untested = recs.filter(function (r) { return r.status === 'untested' || !r.status; }).length;
+  m += '<section class="sec"><p class="lbl">Recipes cooked <span class="mut small">(' + tried + ' of ' + recs.length + ' recipes so far)</span></p>';
+  if (!ids.length) m += '<p class="empty small">No recipe has been marked cooked yet.</p>';
+  ids.slice(0, 8).forEach(function (id) { var r = get(id), d = daysUntil(last[id]); m += '<div class="row click" data-act="recipeOpen" data-id="' + id + '" style="cursor:pointer"><span class="grow"><b>' + esc(r.name) + '</b></span><span class="mut small" style="white-space:nowrap">' + cnt[id] + '× · last ' + (d === -1 ? 'yesterday' : Math.abs(d) + ' days ago') + '</span></div>'; });
+  m += '<p class="mut small" style="margin:8px 0 0">' + (recs.length - tried) + ' recipe' + (recs.length - tried === 1 ? '' : 's') + ' not cooked in this period; ' + untested + ' still marked untested.</p></section>';
+  /* 4. leftovers */
+  var lo = all('item').filter(function (i) { return i.kind === 'leftover' && i.madeOn; });
+  var loAll = Object.keys(store.recs).map(function (k) { return store.recs[k]; }).filter(function (i) { return kindOf(i.id) === 'item' && i.kind === 'leftover' && i.madeOn; });
+  var loLive = lo.filter(function (i) { return num(i.qty) > 0; }), loPast = loLive.filter(function (i) { var d = itemDate(i); return d && daysUntil(d) < 0; });
+  m += '<section class="sec"><p class="lbl">Leftovers</p><p style="margin:0">' + loAll.length + ' batch' + (loAll.length === 1 ? '' : 'es') + ' recorded, ' + loLive.length + ' still in the fridge or freezer' + (loPast.length ? ', <b class="t-red">' + loPast.length + ' past date</b>' : '') + '.</p></section>';
+  /* 5. waste: not recorded yet */
+  m += '<section class="sec box"><p class="lbl">Waste</p><p class="mut small" style="margin:0">Not recorded yet. Once throwing food out can be logged (through Claude), this shows what was thrown out each week and why, counted from the day logging starts.</p></section>';
   return { main: m, pane: '', nopane: true };
 };
 
