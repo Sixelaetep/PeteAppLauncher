@@ -1487,6 +1487,7 @@ function impDrafts() { return all('import').filter(function (r) { return r.statu
 function impIssue(l) {
   if (l.skip) return false;
   if (l.dropped || l.question) return true;
+  if (l.substitutedFor && !get(l.substitutedFor)) return true;   /* a swap must point at a real shopping line */
   if (!String(l.name || '').trim() || !(num(l.qty) > 0)) return true;
   return !l.seen && (impHas(l, 'name') || impNeedSize(l));
 }
@@ -1651,19 +1652,27 @@ ACT.impConfirm = function (e, v) {
     if (km > 0) it.keepMin = km;
     if (l.date) { it[dk] = l.date; if (l.dateEst) it.useByEst = true; } else { it.noDate = true; noDate++; }
     var ex = store.recs[key];
-    if (!(ex && !ex._deleted && ex.importRef === ref)) put(it);   /* an earlier press that was cut off already saved this one: never reset it (stock may have been used since) */
+    if (ex && !ex._deleted && ex.importUndone === ref) { it.qty = Math.round((num(ex.qty) + qty) * 1000) / 1000; put(it); }   /* undone earlier while part was used: the leftover stays and this import adds to it */
+    else if (!(ex && !ex._deleted && ex.importRef === ref)) put(it);   /* an earlier press that was cut off already saved this one: never reset it (stock may have been used since) */
     itemKeys.push(key); undoItems.push({ itemId: key, added: qty }); added++;
     var tgt = l.substitutedFor ? (l.subAccepted ? l.substitutedFor : null) : l.shopKey, s = tgt && get(tgt);
-    if (s && s.importRef === ref && s.importBefore) {   /* done by an earlier press that was cut off: the line keeps its own before-values, so it is never applied twice */
-      undoShop.push({ key: tgt, ticked: !!s.importBefore.ticked, qty: s.importBefore.qty, itemId: s.importBefore.itemId || null }); if (s.ticked) ticked++; else reduced++;
-    } else if (s && !s.ticked && num(s.qty) > 0) {
-      var lb = impBase(num(s.qty), s.unit), sb = impBase(qty, l.unit);
-      if (lb[0] === sb[0]) {
-        undoShop.push({ key: tgt, ticked: !!s.ticked, qty: s.qty, itemId: s.itemId || null });
-        var c = clone(s); c.importRef = ref; c.importBefore = { ticked: !!s.ticked, qty: s.qty, itemId: s.itemId || null };
-        if (sb[1] >= 0.9 * lb[1]) { c.ticked = true;   /* 90% or more bought closes the line (0.482 kg against 500 g) */ c.itemId = key; ticked++; } else { c.qty = Math.round((lb[1] - sb[1]) / (/^(kg|l)$/i.test(String(s.unit || '').trim()) ? 1000 : 1) * 1000) / 1000; reduced++; }
-        put(c);
-      } else { check.push({ key: tgt, name: s.name, list: s.qty + ' ' + (s.unit || ''), bought: qty + ' ' + (l.unit || '') }); l.question = 'Check shopping line: ' + s.name + ' (list says ' + s.qty + ' ' + (s.unit || '') + ', bought ' + qty + ' ' + (l.unit || '') + ')'; }
+    if (s) {
+      var mine = s.importRef === ref, bef = mine && s.importBefore ? s.importBefore : { ticked: !!s.ticked, qty: s.qty, itemId: s.itemId || null }, done = mine && s.importDone ? s.importDone.slice() : [];
+      if (!undoShop.some(function (a) { return a.key === tgt; })) undoShop.push({ key: tgt, ticked: !!bef.ticked, qty: bef.qty, itemId: bef.itemId || null });
+      var mark = function (c) { c.importRef = ref; c.importBefore = bef; c.importDone = done.concat([l.n]); return c; };
+      if (done.indexOf(l.n) >= 0) { if (s.ticked) ticked++; else reduced++; }   /* this receipt line was already applied by a cut-off press */
+      else if (mine && s.ticked) { put(mark(clone(s))); ticked++; }   /* an earlier line of this import already closed it */
+      else if (!s.ticked) {
+        if (l.substitutedFor) { var c1 = mark(clone(s)); c1.ticked = true; c1.importClosed = true; c1.itemId = key; put(c1); ticked++; }   /* Pete accepted the swap: that closes the original line, whatever the units */
+        else if (num(s.qty) > 0) {
+          var lb = impBase(num(s.qty), s.unit), sb = impBase(qty, l.unit);
+          if (lb[0] === sb[0]) {
+            var c = mark(clone(s));
+            if (sb[1] >= 0.9 * lb[1]) { c.ticked = true; c.importClosed = true; c.itemId = key; ticked++; } else { c.qty = Math.round((lb[1] - sb[1]) / (/^(kg|l)$/i.test(String(s.unit || '').trim()) ? 1000 : 1) * 1000) / 1000; reduced++; }
+            put(c);
+          } else { check.push({ key: tgt, name: s.name, list: s.qty + ' ' + (s.unit || ''), bought: qty + ' ' + (l.unit || '') }); l.question = 'Check shopping line: ' + s.name + ' (list says ' + s.qty + ' ' + (s.unit || '') + ', bought ' + qty + ' ' + (l.unit || '') + ')'; }
+        }
+      }
     }
     /* remembered wording: Pete's final values; a guess he never saw is left out; dates are never kept, only shelfDays */
     var w = { name: l.name, brand: l.brand, unit: l.unit, loc: l.loc, aisle: l.aisle, kind: l.kind, dateKind: dk };
@@ -1686,10 +1695,10 @@ ACT.impConfirm = function (e, v) {
 /* undo: takes back what the import added (never below 0), puts the shopping lines back exactly, and returns the import to draft with Pete's edits kept */
 ACT.impUndo = function (e, v) {
   var r0 = get(v); if (!r0 || r0.status !== 'done') { toast('Nothing to undo'); return; } var r = clone(r0), u = r.undo || { items: [], shop: [] }, short = 0;
-  (u.shop || []).slice().reverse().forEach(function (a) { var s = get(a.key); if (!s) return; var c = clone(s); delete c.importRef; delete c.importBefore; c.ticked = !!a.ticked; c.qty = a.qty; if (a.itemId) c.itemId = a.itemId; else delete c.itemId; put(c); });
+  (u.shop || []).slice().reverse().forEach(function (a) { var s = store.recs[a.key]; if (!s || (s._deleted && s.importRef !== impRef(r0))) return; var c = clone(s); delete c.importRef; delete c.importBefore; delete c.importDone; delete c.importClosed; if (s.importRef === impRef(r0)) delete c._deleted;   /* a line the list was cleared of comes back */ c.ticked = !!a.ticked; c.qty = a.qty; if (a.itemId) c.itemId = a.itemId; else delete c.itemId; put(c); });
   (u.items || []).forEach(function (a) {
     var cur = get(a.itemId); if (!cur) return; var q = num(cur.qty), take = Math.min(q, num(a.added)); if (take < num(a.added)) short++;
-    if (q - take <= 0) { var d = clone(cur); d.qty = 0; d._deleted = true; put(d); } else { var c = clone(cur); c.qty = Math.round((q - take) * 1000) / 1000; put(c); }
+    if (q - take <= 0) { var d = clone(cur); d.qty = 0; d._deleted = true; put(d); } else { var c = clone(cur); c.qty = Math.round((q - take) * 1000) / 1000; delete c.importRef; c.importUndone = impRef(r0); put(c); }
   });
   r.status = 'draft'; r.undone = true; r.lastUndoAt = nowISO(); r.lastUndo = r.summary; delete r.undo; delete r.confirmedAt;
   put(r); render(); publishCard(); toast('Import undone' + (short ? ' (' + short + ' item' + (short === 1 ? '' : 's') + ' already partly used)' : ''));
@@ -2148,8 +2157,9 @@ ACT.tickShop = function (e, v, el) { var x = clone(get(el.getAttribute('data-id'
 ACT.clearTicked = function () { all('shop').filter(function (x) { return x.ticked; }).forEach(function (x) { del(x.id); }); render(); };
 ACT.buyTicked = function () {
   var t = all('shop').filter(function (x) { return x.ticked; }); if (!t.length) return;
-  var set = settings(), n = 0;
+  var set = settings(), n = 0, m = 0;
   t.forEach(function (x) {
+    if (x.importRef && x.importClosed) { del(x.id); m++; return; }   /* ticked by Import shop, whose stock was already added: just clear it from the list */
     var target = (x.itemId && get(x.itemId)) || (x.forBox ? itemsAt(x.forBox).filter(function (i) { return norm(i.name) === norm(x.name); })[0] : null) || matchStock(x.name).filter(function (i) { return sameDim(i.unit, x.unit) && (i.brand || '') === (x.brand || ''); })[0];
     var fresh = /Fruit|Meat|Dairy|Bakery/.test(x.aisle || '');
     if (target && !fresh) {
@@ -2164,7 +2174,7 @@ ACT.buyTicked = function () {
     }
     del(x.id); n++;
   });
-  render(); publishCard(); toast(n + ' added to stock. Fresh items got a use-by guess: check the pack dates.');
+  render(); publishCard(); toast(n + ' added to stock' + (m ? ' (' + m + ' from Import shop were already in stock and are cleared)' : '') + '. Fresh items got a use-by guess: check the pack dates.');
 };
 /* rough shelf life for fresh things, in days, when bought (the pack date wins: edit the item) */
 var SHELF = [['mince', 2], ['chicken', 2], ['fish', 2], ['salmon', 2], ['prawn', 2], ['sausage', 4], ['bacon', 7], ['pancetta', 10], ['milk', 6], ['yoghurt', 10], ['yogurt', 10], ['creme fraiche', 10], ['cream', 6], ['cheese', 21], ['egg', 21], ['spinach', 4], ['salad', 4], ['herb', 5], ['coriander', 5], ['parsley', 5], ['basil', 4], ['mushroom', 5], ['courgette', 7], ['pepper', 7], ['tomato', 6], ['berries', 4], ['banana', 5], ['bread', 5], ['naan', 6], ['carrot', 14], ['onion', 30], ['potato', 21], ['lemon', 21], ['apple', 21], ['garlic', 30]];
