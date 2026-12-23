@@ -1870,6 +1870,13 @@ On-demand Device check, loaded by the launcher only when Pete opens it (P menu r
 - **Change:** file renamed to `pal-habits.js` (content unchanged, still `pal-habits.js` 1.0.0). `index.html` not touched, launcher stays v12.64.
 - **Tested (Stage 1):** the file passes a Node syntax check. **Not tested:** the live site, opening Insights in a real browser.
 
+### Larder v2.25 — DARK-TEXT — This week at a glance readable in dark mode — 23 Dec 2026
+
+- **Request (Pete, 23 Dec, screenshot):** the Today tab's "This week at a glance" labels were hard to read in dark mode.
+- **Cause:** the panel and its tiles had a hard-coded translucent white background (`rgba(255,255,255,.35/.28)`), which turns grey on the dark page and swamps the grey labels.
+- **Change (`larder.html`):** the two tints are now variables (`--tile1`, `--tile2`); light values are the old ones (light look unchanged), dark uses a faint cream tint. CSS only, no data change. Version sync: `<title>`, `PAL_APP_VERSION`, `versions.json`.
+- **Tested (Stage 1):** headless browser reads the computed tint and label colours in both themes (dark label #A89C80 on the dark page; light values identical to before). **Not tested:** the signed-in app with real data on a phone.
+
 ### Larder v2.24 — LAR-070 follow-up — fixes from Food & Recipes' v2.23 test — 23 Dec 2026
 
 - **Reported (Food & Recipes test of v2.23, passed on to Pete's thread):** (2) a Done tapped by mistake could not be undone; (3) "Lamb curry (leftovers)" also said to defrost the lamb; (4) a long `cookFromFrozen` name such as "Breaded chicken steaks" also hid the marker for raw chicken.
@@ -2259,6 +2266,13 @@ Pete reset the Larder direction on 21 Dec: forget the earlier UI plan, rebuild t
 
 
 
+
+### v12.104 — DARK-TEXT — On Budget card keeps its dark colours in dark mode — 23 Dec 2026
+
+- **Request (Pete, 23 Dec, screenshot):** On Budget text on the launcher is hard to read in dark mode.
+- **Cause:** the card's dark colours (v12.57) were under `:root[data-theme="dark"]`, but the launcher never sets that value (dark = attribute unset), so the light brown ink was used on the dark card.
+- **Change (`index.html`):** that rule now uses `:root:not([data-theme="light"])`. Paper and typewriter look and the light theme are unchanged. No other launcher rule used the never-set dark value. The On Budget app itself sets its own dark theme and is not affected. Version sync: `<title>`, `LAUNCHER_VERSION`, `versions.json`.
+- **Tested (Stage 1):** headless browser reads the card's computed colour variables in both themes (dark: cream ink #EADFC6 on #1B1814; light unchanged). **Not tested:** the signed-in launcher with real data.
 
 ### v12.103 — Needs attention keeps only genuine items — 23 Dec 2026
 
