@@ -1870,6 +1870,11 @@ On-demand Device check, loaded by the launcher only when Pete opens it (P menu r
 - **Change:** file renamed to `pal-habits.js` (content unchanged, still `pal-habits.js` 1.0.0). `index.html` not touched, launcher stays v12.64.
 - **Tested (Stage 1):** the file passes a Node syntax check. **Not tested:** the live site, opening Insights in a real browser.
 
+### Larder v2.15 — LAR-066 — Import shop: lines ticked by hand while shopping — 22 Dec 2026
+- **Why:** on the first real shop, items Pete had ticked by hand were skipped by the import (only unticked lines were matched), so the item was added by the import and the line stayed ticked: Add ticked to stock would then have added it again.
+- **Changed:** a draft line whose shopping line is ticked, with no import markers, and was ticked on the shop day or the day before is treated as bought in this shop and closed with the import markers (`importClosed`, `importBefore`, `importDone`), in `ACT.impConfirm` and `larder_import_confirm` (migration 024). Undo puts it back ticked. A ticked line from an older shop is never closed: it is left as it is with a "Check shopping line" question. `larder_import_draft` points a line with no shopKey at the one hand-ticked line with the same name.
+- **Tested (Stage 1):** headless app run and a rolled-back database run give the same result for a hand-ticked line, an older ticked line, an unticked line and two receipt lines on one ticked line; repeat press changes nothing; Add ticked to stock adds nothing for closed lines; undo restores ticked lines. Not tested: real phone, two people at once.
+
 ### Larder v2.14 — LAR-065 — Shop lines show the recipe they are for — 22 Dec 2026
 
 Display only; no data, Supabase or sync change.
