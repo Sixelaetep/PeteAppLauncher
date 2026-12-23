@@ -9,7 +9,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v2.22</title>
+<title>Larder v2.23</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -218,7 +218,7 @@ nav.tabs button.on{background:var(--ink);color:var(--onink)}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.22';
+var PAL_APP_VERSION = '2.23';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -1046,10 +1046,58 @@ function editWeek(mon, fn) {
 function mealName(m) { return m.text || recipeName(m); }
 function isLeftoverMeal(m) { return !!m.leftover || /leftover/i.test(m.text || ''); }
 var STATUS_TAG = { cooked: ['Done', 't-green'], skipped: ['Skipped', 't-mut'], out: ['Out', 't-blue'], planned: ['', ''] };
+/* v2.23 (LAR-070): prep ahead. Recipes may hold prep: [{id,type,what,hoursMin,hoursMax}]; a planned meal may hold prep (its own steps) and prepDone (keys ticked). Outstanding steps are worked out, never stored. */
+function prepHoursTxt(p) { var a = num(p.hoursMin), b = num(p.hoursMax); return (b && b > a ? a + '-' + b : a) + ' h before cooking'; }
+function cookFromFrozenHit(name) { var l = settings().cookFromFrozen; if (!l || !l.length) return false; var n = norm(name); return l.some(function (x) { var k = norm(x); return k && (hasWords(n, k) || hasWords(k, n)); }); }
+function frozenOnly(items) { var live = items.filter(function (i) { return num(i.qty) > 0; }); return live.length && live.every(function (i) { return locType(i.loc) === 'freezer'; }) ? live[0] : null; }
+function frozenForMeal(m) {   /* freezer items this planned meal can only be covered from (derived; peas and chips on settings.cookFromFrozen are skipped) */
+  var out = [], seen = {}, r = m.recipeId && get(m.recipeId);
+  function add(i) { if (i && !seen[i.id] && !cookFromFrozenHit(i.name)) { seen[i.id] = 1; out.push(i); } }
+  if (isLeftoverMeal(m)) {
+    var lo = all('item').filter(function (i) { return i.kind === 'leftover' && num(i.qty) > 0 && ((m.recipeId && i.recipeId === m.recipeId) || (!m.recipeId && norm(i.name.replace(/\s*\(leftovers?\)$/i, '')) === norm(String(m.text || '').replace(/\s*\(?leftovers?\)?/i, '')))); });
+    add(frozenOnly(lo));
+  }
+  if (r) (r.ingredients || []).forEach(function (g) { if (g.optional || g.pantry || !g.name || cookFromFrozenHit(g.name)) return; add(frozenOnly(matchStock(g.name, { leftovers: true }))); });
+  return out;
+}
+function prepFor(m) {   /* [{key, text, kind}] still to do for this meal */
+  if (!m || m.status !== 'planned') return [];
+  var r = m.recipeId && get(m.recipeId), done = m.prepDone || [], out = [], hasDef = false;
+  ((r && r.prep) || []).forEach(function (p) { if (p.type === 'defrost') hasDef = true; var k = r.id + ':' + p.id; if (done.indexOf(k) < 0) out.push({ key: k, text: (p.what || 'Prep ahead') + ', ' + prepHoursTxt(p), kind: p.type || 'other' }); });
+  (m.prep || []).forEach(function (p) { if (p.type === 'defrost') hasDef = true; if (done.indexOf(p.id) < 0) out.push({ key: p.id, text: (p.what || 'Prep ahead') + ', ' + prepHoursTxt(p), kind: p.type || 'other', own: true }); });
+  if (!hasDef) frozenForMeal(m).forEach(function (i) { var k = 'defrost:' + i.id; if (done.indexOf(k) < 0) out.push({ key: k, text: 'Defrost? ' + i.name.replace(/\s*\(leftovers?\)$/i, '') + ': take out of the freezer the day before', kind: 'defrost' }); });
+  return out;
+}
+function prepHtml(m, mon) {
+  var ps = prepFor(m); if (!ps.length) return '';
+  return ps.map(function (p) { return '<div class="small" style="display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0"><span><span class="tag t-amber">Prep</span> ' + esc(p.text) + '</span><button class="btn alt sm" data-act="prepTick" data-id="' + esc(m.id) + '" data-v="' + esc(mon) + '" data-k="' + esc(p.key) + '">Done</button></div>'; }).join('');
+}
+ACT.prepTick = function (e, v, el) { var id = el.getAttribute('data-id'), k = el.getAttribute('data-k'); editWeek(v, function (ms) { var m = ms.filter(function (x) { return x.id === id; })[0]; if (m) { m.prepDone = (m.prepDone || []); if (m.prepDone.indexOf(k) < 0) m.prepDone.push(k); } }); render({ keepSheet: true }); publishCard(); toast('Marked done'); };
+ACT.prepAdd = function () {
+  var s = ui.sheet, what = val('mpWhat').trim(), h1 = num(val('mpMin')), h2 = num(val('mpMax')); if (!what || !h1) { toast('Add what to do and the hours'); return; }
+  editWeek(s.mon, function (ms) { var m = ms.filter(function (x) { return x.id === s.mid; })[0]; if (!m) return; m.prep = m.prep || []; var n = 1; m.prep.forEach(function (p) { n = Math.max(n, num(String(p.id).replace('m', '')) + 1); }); var p = { id: 'm' + n, type: val('mpType') || 'other', what: what, hoursMin: h1 }; if (h2 > h1) p.hoursMax = h2; m.prep.push(p); });
+  renderSheet(); render({ keepSheet: true }); publishCard();
+};
+ACT.prepRm = function (e, v, el) { var s = ui.sheet, k = el.getAttribute('data-k'); editWeek(s.mon, function (ms) { var m = ms.filter(function (x) { return x.id === s.mid; })[0]; if (m && m.prep) { m.prep = m.prep.filter(function (p) { return p.id !== k; }); if (!m.prep.length) delete m.prep; } }); renderSheet(); render({ keepSheet: true }); publishCard(); };
+function prepSheetHtml(m, s) {
+  var h = '<section class="sec"><p class="lbl">Prep ahead</p>', ps = prepFor(m), r = m.recipeId && get(m.recipeId);
+  if (ps.length) h += prepHtml(m, s.mon); else h += '<p class="empty small">Nothing to do ahead.</p>';
+  (m.prep || []).forEach(function (p) { h += '<div class="small mut" style="display:flex;justify-content:space-between;align-items:center;margin:2px 0"><span>' + esc(p.what) + ', ' + esc(prepHoursTxt(p)) + '</span><button class="btn danger sm" data-act="prepRm" data-k="' + esc(p.id) + '">Remove</button></div>'; });
+  h += '<div class="grid2" style="margin-top:8px"><div><label class="f" for="mpWhat">Add a step for this meal</label><input type="text" id="mpWhat" placeholder="Take mince out of the freezer"></div><div><label class="f" for="mpType">Type</label><select id="mpType"><option value="defrost">Defrost</option><option value="soak">Soak</option><option value="other">Other</option></select></div></div>' +
+    '<div class="grid2"><div><label class="f" for="mpMin">Hours before cooking (from)</label><input type="number" inputmode="decimal" id="mpMin"></div><div><label class="f" for="mpMax">to (optional)</label><input type="number" inputmode="decimal" id="mpMax"></div></div><div class="btns" style="margin-top:8px"><button class="btn alt" data-act="prepAdd">Add step</button></div></section>';
+  return h;
+}
+function prepAlerts() {   /* Needs attention: only meals with a day of today or tomorrow */
+  var t = todayStr(), t1 = addDays(t, 1), out = [];
+  [mondayOf(t), mondayOf(t1)].filter(function (x, k, a) { return a.indexOf(x) === k; }).forEach(function (mon) {
+    weekMeals(mon).forEach(function (m) { var d = m.day; if (d !== t && d !== t1) return; prepFor(m).forEach(function (p) { out.push({ id: 'prep_' + m.id + '_' + p.key, level: d === t ? 'action' : 'soon', title: 'Prep ahead: ' + p.text, sub: mealName(m) + ' · ' + (d === t ? 'today' : 'tomorrow'), due: d, open: { view: 'today' } }); }); });
+  });
+  return out;
+}
 function mealRow(m, mon) {
   var done = m.status === 'cooked', st = STATUS_TAG[m.status] || STATUS_TAG.planned;
   return '<div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0"><span class="tick' + (done ? ' on' : '') + '" role="img" aria-label="' + (done ? 'Done' : 'Not done yet') + '" style="pointer-events:none">' + (done ? TICK_SVG : '') + '</span>' +
-    '<span class="click ' + (m.status === 'skipped' ? 'strike' : '') + '" data-act="mealOpen" data-id="' + esc(m.id) + '" data-v="' + mon + '" style="cursor:pointer;min-width:0"><b>' + esc(mealName(m)) + '</b>' + (m.portions ? ' <span class="mut small">×' + esc(m.portions) + '</span>' : '') + (st[0] ? ' <span class="tag ' + st[1] + '">' + st[0] + '</span>' : '') + (m.note ? '<div class="mut small">' + esc(m.note) + '</div>' : '') + '</span></span></div>';
+    '<span class="click ' + (m.status === 'skipped' ? 'strike' : '') + '" data-act="mealOpen" data-id="' + esc(m.id) + '" data-v="' + mon + '" style="cursor:pointer;min-width:0"><b>' + esc(mealName(m)) + '</b>' + (m.portions ? ' <span class="mut small">×' + esc(m.portions) + '</span>' : '') + (st[0] ? ' <span class="tag ' + st[1] + '">' + st[0] + '</span>' : '') + (m.note ? '<div class="mut small">' + esc(m.note) + '</div>' : '') + prepHtml(m, mon) + '</span></span></div>';
 }
 function leftoverList() { return all('item').filter(function (i) { return i.kind === 'leftover' && num(i.qty) > 0; }).sort(function (a, b) { return (locType(a.loc) === 'freezer' ? 1 : 0) - (locType(b.loc) === 'freezer' ? 1 : 0) || byUseBy(a, b); }); }
 function leftoversBlock() {
@@ -1225,7 +1273,7 @@ function todayRight(mon, meals, avail) {
       pend.forEach(function (m) { var a = avail[m.id]; if (a && (!worst || rank[a.state] > rank[worst.state] || (a.state === 'miss' && a.miss > worst.miss))) worst = a; });
       var openId = (pend[0] || first).id, nm = mealName(first), isOut = first.status === 'out';
       var sub = (g.length > 1 ? done + ' of ' + g.length + ' eaten' : first.day && !first.eatenOn ? fmtD(first.day, true) : first.eatenOn ? 'eaten ' + fmtD(first.eatenOn, true) : 'this week') + (skipped ? ' · ' + skipped + ' skipped' : '');
-      var mSplit = missSplit(worst, ndKey), tag = pend.length ? availTag(worst, mSplit) : done === g.length ? '<span class="tag t-green">Done</span>' : '', tk = 'tr:' + k + ':' + S[0];
+      var mSplit = missSplit(worst, ndKey), tag = pend.length ? availTag(worst, mSplit) + (pend.some(function (m) { return prepFor(m).length; }) ? ' <span class="tag t-amber">Prep ahead</span>' : '') : done === g.length ? '<span class="tag t-green">Done</span>' : '', tk = 'tr:' + k + ':' + S[0];
       var body = '';
       if (worst && worst.mlist && worst.mlist.length) body += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 2px"><span class="mut small" style="font-weight:700">Missing' + (mSplit.listed ? ' · ' + mSplit.listed + ' already on list' : '') + '</span>' + (mSplit.keys.length ? '<button class="btn alt sm" data-act="needAdd" data-v="' + mSplit.keys.join(',') + '">Add ' + (mSplit.keys.length === 1 ? '1 to list' : mSplit.keys.length + ' to list') + '</button>' : '') + '</div>' + worst.mlist.map(function (x) {
         var nk = ndKey[norm(x.name) + '|' + unitBase(x.unit)[0]], act = !nk ? '' : nk.x.onList ? '<span class="tag t-green">On list</span>' : '<button class="btn alt sm" data-act="needAdd" data-v="' + nk.k + '">+ Add to list</button>';
@@ -1237,6 +1285,7 @@ function todayRight(mon, meals, avail) {
       if (worst && !body) body = '<p class="small t-green" style="margin:6px 0 0">' + (worst.state === 'left' ? 'Uses leftovers.' : worst.state === 'none' ? 'No recipe linked.' : 'Everything is in stock.') + '</p>';
       if (!pend.length) body = '<p class="mut small" style="margin:6px 0 0">Nothing left to check: ' + (done ? done + ' eaten' : 'none planned') + '.</p>';
       if (pend.length) body += pbody;
+      if (pend.length) body += prepHtml(pend[0], mon);
       body += '<div class="btns" style="margin:8px 0 2px">' + (first.recipeId && get(first.recipeId) ? '<button class="btn alt sm" data-act="recipeOpen" data-id="' + esc(first.recipeId) + '">Open recipe</button>' : '') + '<button class="btn alt sm" data-act="mealOpen" data-id="' + esc(openId) + '" data-v="' + mon + '">Meal details</button></div>';
       h += '<details class="fold" data-tk="' + esc(tk) + '"' + (ui.todayOpen && ui.todayOpen[tk] ? ' open' : '') + ' style="margin:0;padding:0;border-top:0;border-bottom:1px dashed var(--sep)"><summary style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;text-transform:none;letter-spacing:0;font-size:15px;padding:8px 0"><span style="min-width:0"><b>' + esc(nm) + '</b>' + (isOut && first.where && nm.indexOf(first.where) < 0 ? ' <span class="mut small">' + esc(first.where) + '</span>' : '') + '<span class="mut small" style="display:block;font-weight:400">' + sub + '</span></span>' + tag + '</summary><div style="padding:0 0 8px">' + body + '</div></details>';
     });
@@ -1795,6 +1844,7 @@ function recipeDetail(r) {
   var h = sheetHead(esc(r.name), esc([recMeals(r).join(' / '), r.cuisine, r.mainProtein].filter(Boolean).join(' · ')));
   h += '<p style="margin:0 0 12px">' + recipeStatusTag(r) + (r.emergency ? ' <span class="tag t-blue">Emergency</span>' : '') + ' <span class="mut small">Serves ' + (r.servings || '?') + (r.timeMin ? ' · ' + r.timeMin + ' min' : '') + ' · cooked ' + (r.timesCooked || 0) + '×' + (r.lastCooked ? ', last ' + fmtD(r.lastCooked) : '') + '</span></p>';
   h += '<div class="btns" style="margin-bottom:14px">' + (ins.length ? '<button class="btn grow" data-act="followOpen" data-id="' + r.id + '">Follow recipe</button>' : '') + '<button class="btn alt" data-act="mealAdd" data-v="' + mondayOf(todayStr()) + '" data-id="' + r.id + '">Add to week</button></div>';
+  if ((r.prep || []).length) h += '<section class="sec"><p class="lbl">Prep ahead</p>' + r.prep.map(function (p) { return '<div class="row small"><span><span class="tag t-amber">' + esc(p.type || 'other') + '</span> ' + esc(p.what) + '</span><span class="mut">' + esc(prepHoursTxt(p)) + '</span></div>'; }).join('') + '</section>';
   h += '<section class="sec"><p class="lbl">Ingredients</p>';
   (r.ingredients || []).forEach(function (g) { var have = matchStock(g.name).length > 0; h += '<div class="row"><span>' + esc(g.name) + (g.optional ? ' <span class="mut small">(optional)</span>' : '') + '</span><span style="display:flex;gap:8px;align-items:center"><b style="white-space:nowrap">' + esc(g.qty ? fmtQty(g.qty, g.unit) : (g.unit || '')) + '</b>' + (g.pantry ? '' : '<span class="tag ' + (have ? 't-green' : 't-acc') + '">' + (have ? 'In stock' : 'To buy') + '</span>') + '</span></div>'; });
   if (!(r.ingredients || []).length) h += '<p class="empty small">No ingredient list yet.</p>';
@@ -1816,6 +1866,7 @@ NEWSHEET.recipeEdit = function (s) {
   h += '<label class="f">Suits</label><div class="btns">' + [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner']].map(function (m) { return '<label style="display:flex;gap:6px;align-items:center;min-height:44px"><input type="checkbox" id="reM_' + m[0] + '"' + (recMeals(r).indexOf(m[0]) >= 0 ? ' checked' : '') + ' style="width:22px;height:22px"> ' + m[1] + '</label>'; }).join('') + '<label style="display:flex;gap:6px;align-items:center;min-height:44px"><input type="checkbox" id="reEmerg"' + (r.emergency ? ' checked' : '') + ' style="width:22px;height:22px"> Emergency recipe</label></div>';
   h += '<label class="f" for="reDoc">Full recipe link</label><input type="text" id="reDoc" value="' + esc(r.docUrl || '') + '" placeholder="https://…">';
   h += '<label class="f" for="reSteps">Method (one step per line)</label><textarea id="reSteps" rows="10" placeholder="Step 1…">' + esc((r.instructions || []).join('\n')) + '</textarea>';
+  h += '<label class="f" for="rePrep">Prep ahead (one per line: hours | type | what, e.g. 8-12 | soak | Soak the broth mix)</label><textarea id="rePrep" rows="3" placeholder="12-24 | defrost | Defrost the lamb in the fridge">' + esc((r.prep || []).map(function (p) { return (p.hoursMax && p.hoursMax > p.hoursMin ? p.hoursMin + '-' + p.hoursMax : p.hoursMin) + ' | ' + (p.type || 'other') + ' | ' + p.what; }).join('\n')) + '</textarea>';
   h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="recipeSave" data-id="' + r.id + '">Save</button></div>';
   return h;
 };
@@ -1834,6 +1885,7 @@ NEWSHEET.meal = function (s) {
   h += '<div class="seg" role="group" aria-label="Status" style="margin-bottom:12px">' + [['planned', 'Planned'], ['cooked', 'Done'], ['skipped', 'Skipped'], ['out', 'Out']].map(function (x) { return '<button class="' + (m.status === x[0] ? 'on' : '') + '" data-act="mealStatus" data-v="' + x[0] + '" data-id="' + esc(m.id) + '">' + x[1] + '</button>'; }).join('') + '</div>';
   h += '<div class="grid2"><div><label class="f" for="mePortions">Portions</label><input type="number" inputmode="decimal" id="mePortions" value="' + esc(m.portions || '') + '"></div><div><label class="f" for="meDay">Day</label><select id="meDay">' + opt('', 'Any day', m.day || '') + [0, 1, 2, 3, 4, 5, 6].map(function (d) { var dt = addDays(s.mon, d); return opt(dt, fmtD(dt, true), m.day || ''); }).join('') + '</select></div></div>';
   h += '<label class="f" for="meNote">Note</label><input type="text" id="meNote" value="' + esc(m.note || '') + '">';
+  h += prepSheetHtml(m, s);
   h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="mealSave" data-id="' + esc(m.id) + '">Save</button>' + (m.recipeId && get(m.recipeId) ? '<button class="btn alt" data-act="recipeOpen" data-id="' + m.recipeId + '">Recipe</button>' : '') + '<button class="btn danger" data-act="mealRemove" data-id="' + esc(m.id) + '">Remove</button></div>';
   return h;
 };
@@ -1963,6 +2015,9 @@ ACT.recipeSave = function (e, v, el) {
   r.emergency = !!(document.getElementById('reEmerg') || {}).checked;
   var doc = val('reDoc').trim(); if (doc) r.docUrl = doc; else delete r.docUrl;
   var steps = val('reSteps').split('\n').map(function (x) { return x.trim(); }).filter(Boolean); if (steps.length) r.instructions = steps; else delete r.instructions;
+  var oldPrep = r.prep || [], np = [], mx = 0; oldPrep.forEach(function (p) { mx = Math.max(mx, num(String(p.id).replace('p', ''))); });
+  val('rePrep').split('\n').forEach(function (ln) { var f = ln.split('|').map(function (x) { return x.trim(); }); if (f.length < 3 || !f[2]) return; var hm = f[0].match(/^(\d+(?:\.\d+)?)\s*(?:-|to)?\s*(\d+(?:\.\d+)?)?/); if (!hm) return; var ty = /^(defrost|soak)$/.test(f[1].toLowerCase()) ? f[1].toLowerCase() : 'other', old = oldPrep.filter(function (p) { return p.what === f.slice(2).join(' | '); })[0], p = { id: old ? old.id : 'p' + (++mx), type: ty, what: f.slice(2).join(' | '), hoursMin: num(hm[1]) }; if (hm[2] && num(hm[2]) > num(hm[1])) p.hoursMax = num(hm[2]); np.push(p); });
+  if (np.length) r.prep = np; else delete r.prep;
   put(r); openSheet({ type: 'recipe', id: r.id }); render({ keepSheet: true }); toast('Saved');
 };
 ACT.followOpen = function (e, v, el) { openSheet({ type: 'follow', id: el.getAttribute('data-id'), done: {} }); };
@@ -1995,6 +2050,7 @@ function publishCard() {
   };
   var attention = [];
   us.forEach(function (i) { var d = itemDate(i), n = daysUntil(d); attention.push({ id: 'use_' + i.id + '_' + d, level: n <= 0 ? 'action' : 'soon', title: (n < 0 ? 'Check or bin: ' : n === 0 ? 'Use today: ' : 'Use soon: ') + i.name, sub: fmtQty(i.qty, i.unit) + ' · ' + LOC_NAME[i.loc] + ' · ' + fmtD(d), due: d, open: { view: 'useup' } }); });
+  prepAlerts().forEach(function (a) { attention.push(a); });
   var pdl = petDaysLeft(); if ((settings().pets || []).length && pdl < 7) attention.push({ id: 'pet_' + t + '_' + Math.floor(pdl), level: pdl < 2 ? 'action' : 'soon', title: 'Dog food: ' + (pdl < 1 ? 'less than a day left' : 'about ' + Math.floor(pdl) + ' days left'), sub: fmtN(Math.round(petGrams())) + ' g in stock', open: { view: 'shop' } });
   if (lo.length) attention.push({ id: 'low_' + t, level: 'info', title: 'Running low: ' + lo.slice(0, 3).map(function (i) { return i.name; }).join(', ') + (lo.length > 3 ? ' +' + (lo.length - 3) : ''), sub: 'Add to the shopping list in Larder', open: { view: 'shop' } });
   if (ex.length) attention.push({ id: 'boxexp_' + ex.map(function (i) { return i.id; }).join('').length, level: 'info', title: ex.length + ' box item' + (ex.length === 1 ? '' : 's') + ' expire within ' + (settings().expiryWarnDays || 60) + ' days', sub: ex.slice(0, 3).map(function (i) { return i.name; }).join(', '), open: { view: 'useup' } });
