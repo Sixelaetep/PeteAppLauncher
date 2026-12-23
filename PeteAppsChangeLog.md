@@ -1870,6 +1870,12 @@ On-demand Device check, loaded by the launcher only when Pete opens it (P menu r
 - **Change:** file renamed to `pal-habits.js` (content unchanged, still `pal-habits.js` 1.0.0). `index.html` not touched, launcher stays v12.64.
 - **Tested (Stage 1):** the file passes a Node syntax check. **Not tested:** the live site, opening Insights in a real browser.
 
+### Larder v2.17 — LOOK-COLOUR — Larder gets its own terracotta tint and accent — 23 Dec 2026
+
+- **Request (Pete, 23 Dec; confirmed in the project chat):** each main app gets its own tone and accent; Larder was held back until the v2.16 import fix was live. LOOK-COLOUR is a label chosen for this work; no backlog ID was supplied.
+- **Change (`larder.html`):** one marked CSS block sets the page, cards, borders and accent to a terracotta tint (option A of the colour canvas) in both themes. Colours only: layout, fonts, corners, data and functions unchanged. Delete the block to revert. Launcher v12.98 colours the Larder nav icon and card to match.
+- **Tested (Stage 1, headless Chromium, both themes):** page loads with no errors, contrast scan clean. **Not tested:** real data, a phone.
+
 ### Larder v2.16 — LAR-067 — Import shop: stricter matching of ticked lines — 23 Dec 2026
 - **Why (Food & Recipes retest of v2.15):** two ticked lines with the same name matched neither and gave no warning; a name taken from the shop's remembered wording was matched after the hand-tick check had already run; a line part-bought at one shop and ticked for the rest was ignored by the next import; older or undated ticks matched by name were left with no question; a tick written days later could still be swallowed.
 - **Changed:** shopping lines get `tickedAt` (set by the Shop tick box, removed on untick; chat-written ticks and older lines fall back to `updated_at`). `larder_import_draft` matches once, after the name is filled in: one ticked candidate in the window becomes the shopKey; two or more give a question and `shopOptions` (the app shows "This one" buttons); only older or later ticks also give a question and options, never a silent match. A candidate is a live ticked line with no import markers, or markers from another import that did not close it (part bought earlier). Window = tick day from the shop day minus 1 to plus 2. `larder_import_confirm` and the app apply the same rule; Pete picking a line (`closeShop`) closes it whatever the day; outside the window the line is left alone with a "Check shopping line" question. Migration 026.
