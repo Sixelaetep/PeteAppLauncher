@@ -27,9 +27,14 @@ Deno.serve(async (req) => {
   let b: Record<string, unknown>;
   try { b = await req.json(); } catch { return json({ status: 'error', error: 'bad json' }, 400); }
 
-  const p = parseNotification(String(b.title ?? ''), String(b.subtitle ?? ''), String(b.body ?? ''));
+  // The Shortcut may send the notification as plain text or as a nested object: flatten every text value.
+  const flat = (v: unknown): string => v == null ? '' : typeof v === 'string' ? v : typeof v === 'object' ? Object.values(v as object).map(flat).filter(Boolean).join('\n') : String(v);
+  const p = parseNotification(flat(b.title), flat(b.subtitle), flat(b.body));
   if (p.status === 'declined') return json({ status: 'declined' });
-  if (p.status !== 'ok') return json({ status: 'unrecognised' }, 400);
+  if (p.status !== 'ok') {
+    console.error('curve ingest: unrecognised notification text:', JSON.stringify((p.text || '').slice(0, 300)), 'raw keys:', Object.keys(b).join(','));
+    return json({ status: 'unrecognised' }, 400);
+  }
   if (!p.card) return json({ status: 'ignored', reason: 'card not in rules' });
   if (!p.amount || p.amount <= 0) return json({ status: 'ignored', reason: 'zero amount' });
 
