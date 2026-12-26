@@ -2,11 +2,13 @@
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
+import { isNationwideText, parseNationwide, dueCandidates, matchPayment, matchId, buildMatchRecord, buildOtherRecord, ignoreKey, addDays, WINDOW_BACK } from './nwide.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const KEY = Deno.env.get('CURVE_INGEST_KEY') || '';
 const USER = Deno.env.get('CURVE_USER_ID') || '';
+const NWIDE_ACCOUNT = Deno.env.get('NWIDE_BILLS_ACCOUNT') || '9500'; // last four digits of the bills account
 const T = 'on_budget_entries';
 const H = { apikey: SRK, Authorization: `Bearer ${SRK}`, 'Content-Type': 'application/json' };
 
@@ -29,6 +31,9 @@ Deno.serve(async (req) => {
 
   // The Shortcut may send the notification as plain text or as a nested object: flatten every text value.
   const flat = (v: unknown): string => v == null ? '' : typeof v === 'string' ? v : typeof v === 'object' ? Object.values(v as object).map(flat).filter(Boolean).join('\n') : String(v);
+  // Nationwide alert ("... on your account ending 9500"): reconcile only, never adds a transaction.
+  const all = [flat(b.title), flat(b.subtitle), flat(b.body)].join('\n');
+  if (b.source === 'nationwide' || isNationwideText(all)) return await nationwide(flat(b.title), flat(b.subtitle), flat(b.body));
   const p = parseNotification(flat(b.title), flat(b.subtitle), flat(b.body));
   if (p.status === 'declined') return json({ status: 'declined' });
   if (p.status !== 'ok') {
@@ -61,3 +66,44 @@ Deno.serve(async (req) => {
     return json({ status: 'error', error: 'write failed' }, 500);
   }
 });
+
+// Match a Nationwide payment alert to the bills still due and save it for On Budget (billsmatch_*).
+async function nationwide(title: string, subtitle: string, body: string) {
+  const n = parseNationwide(title, subtitle, body, NWIDE_ACCOUNT);
+  if (n.status === 'unrecognised') { console.error('nationwide ingest: empty alert'); return json({ status: 'unrecognised' }, 400); }
+  if (n.status === 'ignored') return json({ status: 'ignored', reason: n.reason });
+  try {
+    const now = new Date(), date = londonDate(now), since = addDays(date, -(WINDOW_BACK + 60));
+    const q = (prefix: string, extra = '') => rest(`${T}?user_id=eq.${USER}&record_key=like.${prefix}*${extra}&select=data&limit=5000`).then((r) => (r as { data: any }[]).map((x) => x.data).filter(Boolean));
+    // Rules Pete has taught in the review box ("ignore alerts like this") are skipped before anything is saved.
+    const ignores = await q('billsignore_');
+    const ik = ignoreKey(n.status === 'ok' ? { payee: n.payee } : { text: n.text });
+    if (ignores.some((r: any) => !r._deleted && r.key === ik)) return json({ status: 'ignored', reason: 'taught to ignore' });
+    let rec, info: Record<string, unknown>;
+    if (n.status === 'other') {
+      const id = await matchId(date, 0, n.text || '', now);
+      rec = buildOtherRecord(id, date, n, now);
+      info = { status: 'review', kind: 'other' };
+    } else {
+      const [recurring, txs, overrides, aliases] = await Promise.all([
+        q('billsrecur_'),
+        q('billstx_', `&or=(data->>date.gte.${since},data->>schedDate.gte.${since},data->>cleared.eq.false)`),
+        q('billsoverride_'),
+        q('billsalias_'),
+      ]);
+      const m = matchPayment(n.amount!, n.payee!, dueCandidates(date, recurring, txs, overrides), aliases);
+      const id = await matchId(date, n.amount!, n.payee!, now);
+      rec = buildMatchRecord(id, date, { amount: n.amount!, payee: n.payee!, account: n.account }, m, now);
+      info = { status: 'matched', confidence: m.confidence, reason: m.reason, bill: m.pick?.name, amount: n.amount };
+    }
+    // Insert only if new: a repeat alert, or a match On Budget has already handled, is never overwritten.
+    const out = await rest(`${T}?on_conflict=user_id,record_key`, {
+      method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+      body: JSON.stringify({ user_id: USER, record_key: rec.record_key, data: rec.data }),
+    }) as unknown[];
+    return json(out.length ? info : { status: 'duplicate' });
+  } catch (e) {
+    console.error('nationwide ingest failed', String(e));
+    return json({ status: 'error', error: 'write failed' }, 500);
+  }
+}
