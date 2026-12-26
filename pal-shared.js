@@ -1762,19 +1762,23 @@ window.PalShared = (function () {
   /* 1.17.0 (SUITE-CONSIST, Pete 26 Dec 2026): one small stylesheet every page gets, for what no app was doing consistently. Presentation only; nothing here touches data.
      - a visible keyboard focus ring on buttons, links and anything with a tabindex (apps that already style :focus-visible win by being more specific or later)
      - prefers-reduced-motion: animations and transitions shortened to nothing
+     - .pal-fab: the one floating + button (Gym's look: 52 px, square corners as in Gym's skin, icon only on a phone, just above the tab pill, hidden on desktop where the rail has the add button). Apps set --fab-bg and --fab-tx.
      - --pal-* tokens (radius, spacing, minimum text) for apps to use in future skins; defining them changes nothing by itself */
   (function suiteStyle() {
     try {
       if (document.getElementById('palSuiteStyle')) return;
       var css = ':root{--pal-r-card:14px;--pal-r-pill:999px;--pal-r-input:10px;--pal-sp-1:4px;--pal-sp-2:8px;--pal-sp-3:12px;--pal-sp-4:16px;--pal-fs-min:11px;--pal-tap:44px}' +
         'button:focus-visible,a:focus-visible,summary:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):focus-visible{outline:2px solid var(--acc,var(--accent,#4cc9ff));outline-offset:2px}' +
+        '.pal-fab{position:fixed;right:max(16px,calc(50vw - 268px));bottom:calc(94px + env(safe-area-inset-bottom,0px));z-index:155;display:flex;align-items:center;gap:8px;height:52px;padding:0 20px 0 16px;border:0;border-radius:var(--fab-r,4px);background:var(--fab-bg,#cbf55c);color:var(--fab-tx,#17151c);font:800 15px/1 inherit;font-family:inherit;box-shadow:var(--fab-sh,0 6px 24px rgba(0,0,0,.35));cursor:pointer;-webkit-tap-highlight-color:transparent}' +
+        '.pal-fab:active{transform:scale(.97)}.pal-fab[hidden]{display:none}.pal-fab svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;flex:none}' +
+        '@media (max-width:599px){.pal-fab{width:52px;padding:0;justify-content:center}.pal-fab .fab-tx{display:none}}@media (min-width:1100px){.pal-fab{display:none}}@media print{.pal-fab{display:none!important}}' +
         '@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}';
       var st = document.createElement('style'); st.id = 'palSuiteStyle'; st.textContent = css;
       (document.head || document.documentElement).appendChild(st);
     } catch (e) {}
   })();
 
-  api.VERSION = '1.17.0';
+  api.VERSION = '1.18.0';
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', xmas: '1.1', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
