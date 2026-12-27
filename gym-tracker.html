@@ -8,7 +8,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='light')document.documentElement.setAttribute('data-theme','light');}catch(e){}})();
 </script>
-<title>Gym v2.176</title>
+<title>Gym v2.177</title>
 <!-- v2.157 (GYM-126 follow-up from v2.156-T4): meal is an attribute of the FOOD (saved item .meal); set in the Add form for new foods, brought by saved foods, editable as pills in Saved items. Additive; no migration. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%230E0D12'/><text x='16' y='22' font-family='system-ui,sans-serif' font-weight='800' font-size='15' fill='%23CBF55C' text-anchor='middle'>GY</text></svg>">
 <style>
@@ -666,7 +666,7 @@ html.pal-rail-min .header .logo .pal-tile{margin-right:0}
   <div class="header">
     <div class="logo">
       <span class="icon" aria-hidden="true">🏋️</span>
-      <span>Gym<div class="ver">v2.176</div></span>
+      <span>Gym<div class="ver">v2.177</div></span>
     </div>
     <div class="header-actions">
       <button class="sync-chip state-local" id="gymSyncChip" onclick="openDataDrawer()" title="Sync status / Data &amp; Backup"><span class="sync-chip-dot" id="syncDot"></span><span id="syncLbl">Local</span></button>
@@ -1432,11 +1432,12 @@ html.pal-rail-min .header .logo .pal-tile{margin-right:0}
 <button type="button" class="fab-intake" id="fabIntake" aria-label="Add food or drink" onclick="openIntakeModal(todayISO())"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="fab-tx">Food / drink</span></button>
 <div class="toast" id="toast"></div>
 
-<script src="pal-shared.js?v=2.176"></script>
+<script src="pal-shared.js?v=2.177"></script>
+<script src="pal-store.js?v=1.1.0"></script>
 <script>try{PalRail.init({logo:'.header .logo',tile:'gym',mark:'.logo .icon',app:'gym',bottom:['#gymSyncChip']});}catch(e){}</script>
 <script>
 /* v2.159 (SUITE-05, build B3: app-styled confirm / prompt / choice sheets and an Undo bar replace the browser's own boxes; v2.158 SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='2.176';
+var PAL_APP_VERSION='2.177';
 /* v2.167 (LOOK-PAPER): typewriter, sharp edges, ruled paper. No data, storage or sync change. */
 /* v2.166 (CONTRACT-07): library tag only, so the page loads pal-shared.js 1.13.0 (PalLog, the shared error log). No change to this app's data, storage, sync, backup or screens. */
 /* v2.165 (CONTRACT-02): the launcher card summary now leaves out schedule entries that can no longer affect the card, and shortens its own window if it is ever too large. No storage, sync or backup change. */
@@ -2231,6 +2232,27 @@ Object.keys(TAG_GROUPS).forEach(g => TAG_GROUPS[g].forEach(t => TAG_TO_GROUP[t] 
 // ═══════════════════════════════════════════════════════════════════
 // STORAGE ABSTRACTION
 // ═══════════════════════════════════════════════════════════════════
+// v2.177 (STORAGE-4): Gym keeps its data in localStorage as before AND, as a second copy, in IndexedDB through pal-store.js. This release changes nothing about where Gym
+// reads from in normal use: the localStorage copy stays primary and is written first, so a save is as safe as before. At start-up the NEWER of the two copies (by
+// lastUpdated) is used, so a copy the browser refused to write to localStorage is not lost. A later release can stop writing the localStorage copy and free its 1.2 MB.
+function gymPersist(s) {
+  if (window.PalShared && PalShared.safeSet) PalShared.safeSet(LS_KEY, s, 'Gym Tracker');
+  else { try { localStorage.setItem(LS_KEY, s); } catch (e) {} }
+  try { if (window.PalStore) PalStore.setItem(LS_KEY, s, { keep: true }); } catch (e) {}
+}
+function gymStamp(raw) { try { const m = /"lastUpdated"\s*:\s*"([^"]*)"/.exec(raw); return m ? m[1] : ''; } catch (e) { return ''; } }
+let _gymStoreNote = '';
+function gymPickRaw() {
+  let ls = null; try { ls = localStorage.getItem(LS_KEY); } catch (e) {}
+  if (!window.PalStore) return ls;
+  const st = PalStore.getBoth(LS_KEY).store;
+  if (st == null) { _gymStoreNote = ls == null ? '' : 'Second copy: not stored yet'; return ls; }
+  if (ls == null) { _gymStoreNote = 'Second copy used (the local copy was missing)'; return st; }
+  const a = gymStamp(ls), b = gymStamp(st);
+  if (b > a) { _gymStoreNote = 'Second copy used (it was newer)'; return st; }
+  _gymStoreNote = ls === st ? 'Second copy: matches' : 'Second copy: older, will update on the next save';
+  return ls;
+}
 function defaultEnvelope() {
   return {
     version: 2,
@@ -2242,7 +2264,7 @@ function defaultEnvelope() {
 
 function load() {
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = gymPickRaw();
     if (!raw) { const fresh = defaultEnvelope(); ensureActiveNoteSet(fresh); return fresh; }
     const parsed = JSON.parse(raw);
     const env = defaultEnvelope();
@@ -2282,8 +2304,7 @@ function load() {
       // pick these up, but pullFromCloud also re-pushes any it migrates
       // itself so the fix reaches the cloud without waiting on an edit.
       // v2.175 (STORAGE-2): was an unguarded setItem inside this try, so a full-storage refusal threw and load() returned an empty envelope; safeSet reports it and keeps the loaded data.
-      if (window.PalShared && PalShared.safeSet) PalShared.safeSet(LS_KEY, JSON.stringify(env), 'Gym Tracker');
-      else { try { localStorage.setItem(LS_KEY, JSON.stringify(env)); } catch (e) {} }
+      gymPersist(JSON.stringify(env));
     }
     return env;
   } catch(e) { return defaultEnvelope(); }
@@ -2468,8 +2489,7 @@ function save(envelope) {
   envelope.lastUpdated = new Date().toISOString();
   // v2.138 (Suite WP1.4): a refused write used to throw out of save() and skip the summary, launcher notification and contract below, with no message.
   const _s = JSON.stringify(envelope);
-  if (window.PalShared && PalShared.safeSet) PalShared.safeSet(LS_KEY, _s, 'Gym Tracker');
-  else { try { localStorage.setItem(LS_KEY, _s); } catch (e) {} }
+  gymPersist(_s);
   writeXAppSummary(envelope);
   reportToLauncher();
   publishContract();   // v2.132 (GYM-118)
@@ -10589,7 +10609,12 @@ function jumpToSessionCard(i) {
 // ═══════════════════════════════════════════════════════════════════
 // BOOT
 // ═══════════════════════════════════════════════════════════════════
-init();
+// v2.177: wait a few milliseconds for the second-copy store to open so the newer copy can be chosen (never more than 1.5 s; without the store Gym starts at once as before).
+(function () {
+  let started = false;
+  const go = function () { if (started) return; started = true; init(); try { if (_gymStoreNote) slog(_gymStoreNote, 'info'); } catch (e) {} };
+  if (window.PalStore && !PalStore.isReady()) { PalStore.onReady(go); setTimeout(go, 1500); } else go();
+})();
 _gymInitDone = true; // GYM-101
 setSyncStatus('connecting');
 adjustBodyScrollTop();

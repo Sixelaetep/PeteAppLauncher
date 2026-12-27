@@ -1,4 +1,4 @@
-/* pal-store.js 1.0.0 (STORAGE-3, 27 Dec 2026) - a larger home for data that is rebuildable.
+/* pal-store.js 1.1.0 (STORAGE-4, 27 Dec 2026: setItem option {keep:true} keeps the localStorage copy as a second copy, getBoth(key) reads both; 1.0.0 STORAGE-3, 27 Dec 2026) - a larger home for data that is rebuildable.
  *
  * Why: every app on this site shares one localStorage allowance (about 5 MB). IndexedDB has far more room. This module keeps strings in IndexedDB and a copy
  * in memory, with the same three calls as localStorage (getItem / setItem / removeItem) so a caller changes one word.
@@ -20,10 +20,10 @@
   'use strict';
   if (window.PalStore) return;
   var DB = 'pal_store', ST = 'kv', mem = {}, ready = false, idb = null, idbOK = true, waiters = [], queue = {}, timer = null, flushing = false;
-  var api = { VERSION: '1.0.0', idb: true };
+  var api = { VERSION: '1.1.0', idb: true };
 
   function ls() { try { return window.localStorage; } catch (e) { return null; } }
-  function done() { if (ready) return; ready = true; var w = waiters; waiters = []; w.forEach(function (f) { try { f(); } catch (e) {} }); }
+  function done() { if (ready) return; ready = true; var w = waiters; waiters = []; w.forEach(function (f) { try { f(); } catch (e) {} }); if (Object.keys(queue).length) schedule(); }
   function fail() { idbOK = false; api.idb = false; idb = null; done(); }
 
   function open() {
@@ -51,7 +51,7 @@
   function flush() {
     timer = null;
     if (!ready || !idbOK || !idb) {   // database not usable: keep the old behaviour so nothing is lost
-      Object.keys(queue).forEach(function (k) { var q = queue[k]; delete queue[k]; if (q.del) { try { ls() && ls().removeItem(k); } catch (e) {} } else legacySet(k, q.v); });
+      Object.keys(queue).forEach(function (k) { var q = queue[k]; delete queue[k]; if (q.del) { try { ls() && ls().removeItem(k); } catch (e) {} } else if (!q.keep) legacySet(k, q.v); });
       return;
     }
     var batch = queue; queue = {};
@@ -61,13 +61,16 @@
       var tx = idb.transaction(ST, 'readwrite'), os = tx.objectStore(ST);
       keys.forEach(function (k) { if (batch[k].del) os.delete(k); else os.put(batch[k].v, k); });
       tx.oncomplete = function () {
-        keys.forEach(function (k) { if (!batch[k].del) { try { ls() && ls().removeItem(k); } catch (e) {} } });   // confirmed: the old copy can go
+        keys.forEach(function (k) {   // confirmed: the old copy can go (unless the caller keeps a second copy, or a newer value has been saved there since)
+          if (batch[k].del || batch[k].keep) return;
+          try { var s2 = ls(); if (s2 && s2.getItem(k) === batch[k].v) s2.removeItem(k); } catch (e) {}
+        });
       };
       tx.onerror = tx.onabort = function () {
-        keys.forEach(function (k) { if (batch[k].del) { try { ls() && ls().removeItem(k); } catch (e) {} } else legacySet(k, batch[k].v); });
+        keys.forEach(function (k) { if (batch[k].del) { try { ls() && ls().removeItem(k); } catch (e) {} } else if (!batch[k].keep) legacySet(k, batch[k].v); });
       };
     } catch (e) {
-      keys.forEach(function (k) { if (batch[k].del) { try { ls() && ls().removeItem(k); } catch (x) {} } else legacySet(k, batch[k].v); });
+      keys.forEach(function (k) { if (batch[k].del) { try { ls() && ls().removeItem(k); } catch (x) {} } else if (!batch[k].keep) legacySet(k, batch[k].v); });
     }
   }
   function schedule() { if (!timer) timer = setTimeout(flush, 250); }
@@ -78,9 +81,15 @@
     if (k in mem) return mem[k];
     try { var s = ls(), v = s ? s.getItem(k) : null; return v === undefined ? null : v; } catch (e) { return null; }
   };
-  api.setItem = function (k, v) {
+  // opts.keep: also leave the value in localStorage (the caller writes it there itself); the store then holds a second copy and nothing is removed.
+  api.setItem = function (k, v, opts) {
     v = String(v); mem[k] = v;
-    if (!ready || idbOK) { queue[k] = { v: v }; schedule(); } else legacySet(k, v);
+    if (!ready || idbOK) { queue[k] = { v: v, keep: !!(opts && opts.keep) }; schedule(); } else if (!(opts && opts.keep)) legacySet(k, v);
+  };
+  // Both copies as stored: { store: the database copy (or null), legacy: the localStorage copy (or null) }. For callers that keep two copies and take the newer.
+  api.getBoth = function (k) {
+    var l = null; try { var s = ls(); l = s ? s.getItem(k) : null; } catch (e) {}
+    return { store: (k in mem) ? mem[k] : null, legacy: l };
   };
   api.removeItem = function (k) {
     delete mem[k];
