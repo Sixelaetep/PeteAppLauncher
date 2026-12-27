@@ -8,7 +8,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Food v2.33</title>
+<title>Food v2.34</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -268,19 +268,19 @@ html.pal-rail-min #rail .link.small{font-size:0;text-decoration:none}html.pal-ra
 </head>
 <body>
 <aside id="rail" aria-label="Larder"></aside>
-<header class="top"><div style="display:flex;align-items:center;gap:10px"><span class="stamp">Food</span><span class="sub" id="topSub"></span><span class="sub" style="opacity:.6">v2.31</span></div><button class="chip local" id="syncChip" data-act="datasheet">Local</button></header>
+<header class="top"><div style="display:flex;align-items:center;gap:10px"><span class="stamp">Food</span><span class="sub" id="topSub"></span><span class="sub" style="opacity:.6">v2.34</span></div><button class="chip local" id="syncChip" data-act="datasheet">Local</button></header>
 <main id="main"></main>
 <aside id="pane" aria-label="Details"></aside>
 <nav class="tabs" id="tabs" aria-label="Larder sections"></nav>
 <button type="button" class="pal-fab" id="fab" hidden aria-label="Add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="fab-tx" id="fabTx">Add</span></button>
 <div id="sheet" role="dialog" aria-modal="true"><div class="scrim" data-act="closeSheet"></div><div class="panel" id="sheetPanel"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="pal-shared.js?v=1.24.0"></script>
+<script src="pal-shared.js?v=1.25.0"></script>
 <script>
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.33';
+var PAL_APP_VERSION = '2.34';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -946,7 +946,7 @@ function renderSheet() {
     h += '<div class="grid2"><div><label class="f" for="fKeep">Keep at least</label><input type="number" inputmode="decimal" id="fKeep" value="' + esc(i.keepMin || '') + '" placeholder="blank = no alert"></div><div><label class="f" for="fAisle">Aisle</label><select id="fAisle">' + AISLES.map(function (a) { return opt(a, a, i.aisle || guessAisle(i.name || '')); }).join('') + '</select></div></div>';
     h += '<label class="f" for="fNote">Notes</label><input type="text" id="fNote" value="' + esc(i.note || '') + '">';
     h += '</details>';
-    h += '<div class="btns" style="margin-top:14px">' + (i.id && get(i.id) ? '<button class="btn grow" data-act="saveItem">Save</button><button class="btn danger" data-act="delItem">Remove</button>' : '<button class="btn grow" data-act="saveItem">Save and add another</button><button class="btn alt" data-act="saveItem" data-v="done">Save and close</button>') + '</div>';
+    h += '<div class="btns" style="margin-top:14px">' + (i.id && get(i.id) ? '<button class="btn grow" data-act="saveItem">Save</button><button class="btn alt" data-act="slotOpen" data-id="' + esc(i.id) + '">Slot in</button><button class="btn danger" data-act="delItem">Remove</button>' : '<button class="btn grow" data-act="saveItem">Save and add another</button><button class="btn alt" data-act="saveItem" data-v="done">Save and close</button>') + '</div>';
     if (s.added) h += '<p class="mut small" style="margin-top:8px">Added this session: ' + esc(s.added.slice(-6).join(', ')) + (s.added.length > 6 ? ' and ' + (s.added.length - 6) + ' more' : '') + '</p>';
   } else if (s.type === 'haveInfo') {
     h = haveInfoSheet(s);
@@ -1240,14 +1240,22 @@ function pantryState(name) {
   var ran = all('item').some(function (i) { return i.kind !== 'pet' && i.kind !== 'leftover' && !isBox(i.loc) && !(num(i.qty) > 0) && LC.match([Object.assign({}, i, { qty: 1 })], name, matchCtx('kitchen')).items.length; });
   return ran ? 'out' : 'none';
 }
-function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'none', miss:n}; the same stock is shared out across the planned meals in order */
-  var pool = {}, out = {};
+function weekAvail(meals, pool0) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'none', miss:n}; the same stock is shared out across the planned meals in order */
+  var pool = pool0 || {}, out = {};   /* v2.34: pool0 = stock already used by earlier weeks */
   function have(i) { if (pool[i.id] == null) pool[i.id] = num(i.qty); return pool[i.id]; }   /* what is left of each pack, in the pack's own unit */
   function amtAs(i, unit) { return itemAmountAs({ qty: have(i), unit: i.unit, packSize: i.packSize, packUnit: i.packUnit }, unit); }   /* in the recipe's unit, using g/kg, ml/l and pack sizes ("3 tins, 400 g each") */
   meals.slice().sort(mealSort).forEach(function (mm) {
     if (mm.status !== 'planned') return;
-    if (isLeftoverMeal(mm)) { out[mm.id] = { state: 'left', miss: 0 }; return; }
-    var r = mm.recipeId && get(mm.recipeId); if (!r) { out[mm.id] = { state: 'none', miss: 0 }; return; }
+    var tookBy = {};   /* v2.34: how much of each item this meal's recipe took, so a slotted extra of the same item is reserved once */
+    function reserveUp() {
+      return upEntries(mm).map(function (e) {
+        var st = upState(e), i = st.item; if (st.state !== 'ok') return { key: e.key, name: e.name || '', qty: num(e.qty), unit: e.unit || '', state: st.state, mid: mm.id };
+        var left = have(i), got = tookBy[i.id] || 0, take = Math.min(Math.max(0, num(e.qty) - got), left); pool[i.id] = Math.max(0, left - take); got += take;
+        return { key: e.key, name: i.name, qty: num(e.qty), unit: i.unit || '', state: got + 1e-9 >= num(e.qty) ? 'ok' : 'short', got: round1(got), mid: mm.id };
+      });
+    }
+    if (isLeftoverMeal(mm)) { out[mm.id] = { state: 'left', miss: 0, up: reserveUp(), mid: mm.id }; return; }
+    var r = mm.recipeId && get(mm.recipeId); if (!r) { out[mm.id] = { state: 'none', miss: 0, up: reserveUp(), mid: mm.id }; return; }
     var scale = num(mm.portions) && num(r.servings) ? num(mm.portions) / num(r.servings) : 1, miss = 0, chk = 0, mlist = [], clist = [], plist = [], pseen = {}, oklist = [];
     (r.ingredients || []).forEach(function (g) {
       if (g.optional || !g.name) return;
@@ -1258,10 +1266,10 @@ function weekAvail(meals) {   /* meal id -> {state:'ok'|'miss'|'check'|'left'|'n
       if (!same.length) { if (haveOkValid(mm, g.name, ms, toBase(need, g.unit))) { oklist.push(g.name); return; } chk++; clist.push({ name: g.name, qty: need, unit: g.unit }); return; }
       if (need <= 0) return;
       var tot = 0; same.forEach(function (i) { tot += amtAs(i, g.unit); });
-      if (tot + 0.0001 >= need) { var left = need; same.forEach(function (i) { var a = amtAs(i, g.unit), take = Math.min(a, left); if (take > 0) { pool[i.id] = Math.max(0, have(i) - itemQtyIn(i, take, g.unit)); left -= take; } }); }
-      else { same.forEach(function (i) { pool[i.id] = 0; }); miss++; mlist.push({ name: g.name, qty: round1(need - tot), unit: g.unit, part: tot > 0.0001 }); }
+      if (tot + 0.0001 >= need) { var left = need; same.forEach(function (i) { var a = amtAs(i, g.unit), take = Math.min(a, left); if (take > 0) { var tq = itemQtyIn(i, take, g.unit); tookBy[i.id] = (tookBy[i.id] || 0) + tq; pool[i.id] = Math.max(0, have(i) - tq); left -= take; } }); }
+      else { same.forEach(function (i) { tookBy[i.id] = (tookBy[i.id] || 0) + have(i); pool[i.id] = 0; }); miss++; mlist.push({ name: g.name, qty: round1(need - tot), unit: g.unit, part: tot > 0.0001 }); }
     });
-    out[mm.id] = { state: miss ? 'miss' : chk ? 'check' : 'ok', miss: miss, chk: chk, mlist: mlist, clist: clist, plist: plist, oklist: oklist, mid: mm.id, rid: r.id };
+    out[mm.id] = { up: reserveUp(), state: miss ? 'miss' : chk ? 'check' : 'ok', miss: miss, chk: chk, mlist: mlist, clist: clist, plist: plist, oklist: oklist, mid: mm.id, rid: r.id };
   });
   return out;
 }
@@ -1323,9 +1331,9 @@ function todayLeft(mon, meals) {
   return h + '</section>';
 }
 function todayRight(mon, meals, avail) {
-  var ndAll = weekNeeds(), ndKey = {}; ndAll.forEach(function (x, k) { ndKey[x.key] = { x: x, k: k }; });
-  var h = '<section class="sec"><p class="lbl">This week\'s recipes<span class="mut small" style="text-transform:none;letter-spacing:0">ingredients in stock</span></p>';
-  if (!meals.length) return h + '<p class="empty small">Nothing planned yet. Ask Claude to plan the week.</p></section>';
+  var off = ui.wkOff || 0, ndAll = weekNeeds(off), ndKey = {}; ndAll.forEach(function (x, k) { ndKey[x.key] = { x: x, k: k }; });
+  var h = '<section class="sec"><p class="lbl" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>' + (off === 0 ? 'This week\'s recipes' : off === 1 ? 'Next week\'s recipes' : 'Recipes, week of ' + fmtD(mon, true)) + '</span>' + wkNav(off) + '</p>';
+  if (!meals.length) return h + '<p class="empty small">' + (off ? 'Nothing planned for this week yet. Ask Claude to plan it, or add a meal.' : 'Nothing planned yet. Ask Claude to plan the week.') + '</p>' + (off ? '<div class="btns"><button class="btn alt sm" data-act="mealAdd" data-v="' + mon + '">+ Add a meal</button></div>' : '') + useUpBlock(off) + '</section>';
   MEALS.forEach(function (S) {
     var ms = meals.filter(function (m) { return m.meal === S[0]; }); if (!ms.length) return;
     var groups = {}, order = [];
@@ -1336,7 +1344,7 @@ function todayRight(mon, meals, avail) {
       var pend = g.filter(function (m) { return m.status === 'planned'; }), rank = { miss: 3, check: 2, ok: 1, left: 1, none: 0 }, worst = null;
       pend.forEach(function (m) { var a = avail[m.id]; if (a && (!worst || rank[a.state] > rank[worst.state] || (a.state === 'miss' && a.miss > worst.miss))) worst = a; });
       var openId = (pend[0] || first).id, nm = mealName(first), isOut = first.status === 'out';
-      var sub = (g.length > 1 ? done + ' of ' + g.length + ' eaten' : first.day && !first.eatenOn ? fmtD(first.day, true) : first.eatenOn ? 'eaten ' + fmtD(first.eatenOn, true) : 'this week') + (skipped ? ' · ' + skipped + ' skipped' : '');
+      var sub = (g.length > 1 ? done + ' of ' + g.length + ' eaten' : first.day && !first.eatenOn ? fmtD(first.day, true) : first.eatenOn ? 'eaten ' + fmtD(first.eatenOn, true) : (off ? 'week of ' + fmtD(mon, true) : 'this week')) + (skipped ? ' · ' + skipped + ' skipped' : '');
       var mSplit = missSplit(worst, ndKey), tag = pend.length ? availTag(worst, mSplit) + (pend.some(function (m) { return prepFor(m).length; }) ? ' <span class="tag t-amber">Prep ahead</span>' : '') : done === g.length ? '<span class="tag t-green">Done</span>' : '', tk = 'tr:' + k + ':' + S[0];
       var body = '';
       if (worst && worst.mlist && worst.mlist.length) body += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 2px"><span class="mut small" style="font-weight:700">Missing' + (mSplit.listed ? ' · ' + mSplit.listed + ' already on list' : '') + '</span>' + (mSplit.keys.length ? '<button class="btn alt sm" data-act="needAdd" data-v="' + mSplit.keys.join(',') + '">Add ' + (mSplit.keys.length === 1 ? '1 to list' : mSplit.keys.length + ' to list') + '</button>' : '') + '</div>' + worst.mlist.map(function (x) {
@@ -1347,6 +1355,7 @@ function todayRight(mon, meals, avail) {
       if (worst && worst.oklist && worst.oklist.length) body += '<p class="mut small" style="margin:6px 0 2px">You said you have enough of: ' + worst.oklist.map(esc).join(', ') + '</p>';
       var pbody = ''; if (worst && worst.plist && worst.plist.length) pbody = '<p class="mut small" style="margin:6px 0 2px;font-weight:700">Pantry: not in stock</p><div class="small">' + worst.plist.map(function (x) { return esc(x.name) + (x.out ? ' <span class="mut">(ran out)</span>' : ''); }).join(', ') + '</div>';
       if (worst && !body) body = '<p class="small t-green" style="margin:6px 0 0">' + (worst.state === 'left' ? 'Uses leftovers.' : worst.state === 'none' ? 'No recipe linked.' : 'Everything is in stock.') + '</p>';
+      if (pend.length) pend.forEach(function (pm) { body += upExtrasHtml(pm, avail[pm.id], mon); });
       if (!pend.length) body = '<p class="mut small" style="margin:6px 0 0">Nothing left to check: ' + (done ? done + ' eaten' : 'none planned') + '.</p>';
       if (pend.length) body += pbody;
       if (pend.length) body += prepHtml(pend[0], mon);
@@ -1354,12 +1363,12 @@ function todayRight(mon, meals, avail) {
       h += '<details class="fold" data-tk="' + esc(tk) + '"' + (ui.todayOpen && ui.todayOpen[tk] ? ' open' : '') + ' style="margin:0;padding:0;border-top:0;border-bottom:1px dashed var(--sep)"><summary style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;text-transform:none;letter-spacing:0;font-size:15px;padding:8px 0"><span style="min-width:0"><b>' + esc(nm) + '</b>' + (isOut && first.where && nm.indexOf(first.where) < 0 ? ' <span class="mut small">' + esc(first.where) + '</span>' : '') + '<span class="mut small" style="display:block;font-weight:400">' + sub + '</span></span>' + tag + '</summary><div style="padding:0 0 8px">' + body + '</div></details>';
     });
   });
-  return h + '</section>';
+  return h + useUpBlock(off) + '</section>';
 }
 VIEWS.today = function () {
-  var t = todayStr(), mon = mondayOf(t), meals = weekMeals(mon), avail = weekAvail(meals);
+  var t = todayStr(), mon = mondayOf(t), A0 = availFor(0), meals = A0.meals, avail = A0.avail, off = ui.wkOff || 0, AR = availFor(off);
   var m = head(fmtD(t, true), 'Week of ' + fmtD(mon, true)) + impBanner();
-  var stats = todayStats(mon, meals, avail), left = todayLeft(mon, meals), right = todayRight(mon, meals, avail) + leftoversBlock();
+  var stats = todayStats(mon, meals, avail), left = todayLeft(mon, meals), right = todayRight(AR.mon, AR.meals, AR.avail) + leftoversBlock();
   var low = goingOffBlock() + shopPreviewBlock() + petBlock();
   if (isDesk()) m += '<div class="cols c2d" style="align-items:start"><div>' + stats + left + '</div><div>' + right + '</div></div><div class="cols c2d" style="margin-top:8px;align-items:start"><div>' + goingOffBlock() + '</div><div>' + shopPreviewBlock() + petBlock() + '</div></div>';
   else m += stats + left + right + low;
@@ -1493,7 +1502,7 @@ VIEWS.useup = function () {
   SECS.forEach(function (S) {
     var list = us.filter(function (i) { var d = itemDate(i); return d && S[2](daysUntil(d)); });
     if (!list.length) return;
-    sec += '<p class="lbl" style="margin:16px 0 8px">' + S[0] + ' <span class="mut small">(' + list.length + ' · ' + S[1] + ')</span></p><div style="' + 'display:grid;grid-template-columns:1fr;gap:8px' + '">' + list.map(itemBox).join('') + '</div>';
+    sec += '<p class="lbl" style="margin:16px 0 8px">' + S[0] + ' <span class="mut small">(' + list.length + ' · ' + S[1] + ')</span></p><div style="' + 'display:grid;grid-template-columns:1fr;gap:8px' + '">' + list.map(function (i) { return '<div>' + itemBox(i) + slotStrip(i) + '</div>'; }).join('') + '</div>';
   });
   m += sec;
   if (frozenLo.length) {
@@ -1501,7 +1510,7 @@ VIEWS.useup = function () {
     m += '<div style="display:grid;gap:8px">';
     frozenLo.forEach(function (i) {
       var d = itemDate(i), n = d ? daysUntil(d) : null;
-      m += '<div class="box" style="padding:10px 12px;margin:0;width:100%"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name.replace(/\s*\(leftovers?\)$/i, '')) + '</b> <span class="tag t-blue">Freezer</span></span><span class="mut small" style="white-space:nowrap">' + esc(fmtItemQty(i)) + '</span></div><div class="mut small" style="margin-top:4px">' + (d ? 'Keep to ' + fmtD(d) : 'No date') + (i.madeOn ? ' · made ' + fmtD(i.madeOn) : '') + (n != null ? ' · <b class="' + (n < 14 ? 't-red' : n < 60 ? 't-amber' : 'mut') + '">' + esc(daysLeftTxt(n)) + '</b>' : '') + '</div></div>';
+      m += '<div class="box" style="padding:10px 12px;margin:0;width:100%"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="click" data-act="editItem" data-id="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name.replace(/\s*\(leftovers?\)$/i, '')) + '</b> <span class="tag t-blue">Freezer</span></span><span class="mut small" style="white-space:nowrap">' + esc(fmtItemQty(i)) + '</span></div><div class="mut small" style="margin-top:4px">' + (d ? 'Keep to ' + fmtD(d) : 'No date') + (i.madeOn ? ' · made ' + fmtD(i.madeOn) : '') + (n != null ? ' · <b class="' + (n < 14 ? 't-red' : n < 60 ? 't-amber' : 'mut') + '">' + esc(daysLeftTxt(n)) + '</b>' : '') + '</div></div>' + slotStrip(i);
     });
     m += '</div>';
     m += '</section>';
@@ -1524,37 +1533,60 @@ VIEWS.useup = function () {
 };
 
 /* ── what this week's dishes still need (never changes the list until you add) ── */
-function weekNeeds() {
-  var mon = mondayOf(todayStr()), need = {}, t = todayStr();
-  weekMeals(mon).forEach(function (mm) {
-    if (mm.status !== 'planned' || !mm.recipeId || isLeftoverMeal(mm) || (mm.day && mm.day < t)) return;
-    var r = get(mm.recipeId); if (!r) return;
-    var scale = num(mm.portions) && num(r.servings) ? num(mm.portions) / num(r.servings) : 1;
-    (r.ingredients || []).forEach(function (g) {
-      if (g.optional || g.pantry || !g.name) return;
-      var key = norm(g.name) + '|' + unitBase(g.unit)[0], n = need[key] || (need[key] = { name: g.name, q: 0, unit: g.unit, aisle: g.aisle || guessAisle(g.name), why: [] });
-      n.q += toBase(num(g.qty) * scale, g.unit).q; if (n.why.indexOf(r.name) < 0) n.why.push(r.name); (n.meals = n.meals || []).push({ m: mm, need: toBase(num(g.qty) * scale, g.unit) });
+function weekNeeds(off) {   /* v2.34: off = weeks ahead (0 = this week). Weeks are taken in order from this week with one shared stock, so week N shows only what is still missing after the weeks before it */
+  off = off || 0;
+  var t = todayStr(); if (_wnCache.v !== storeVer || _wnCache.t !== t) _wnCache = { v: storeVer, t: t, o: {} };
+  if (_wnCache.o[off]) return _wnCache.o[off];
+  var need = {}, ear = {}, prevBuy = {}, rows = [];
+  for (var w = 0; w <= off; w++) {
+    var wmon = wkMon(w), whyW = {};
+    weekMeals(wmon).forEach(function (mm) {
+      if (mm.status !== 'planned' || (w === 0 && mm.day && mm.day < t)) return;
+      var r = !isLeftoverMeal(mm) && mm.recipeId && get(mm.recipeId), recAmt = {};
+      if (r) {
+        var scale = num(mm.portions) && num(r.servings) ? num(mm.portions) / num(r.servings) : 1;
+        (r.ingredients || []).forEach(function (g) {
+          if (g.optional || g.pantry || !g.name) return;
+          var key = norm(g.name) + '|' + unitBase(g.unit)[0], n = need[key] || (need[key] = { name: g.name, q: 0, unit: g.unit, aisle: g.aisle || guessAisle(g.name), why: [] });
+          n.q += toBase(num(g.qty) * scale, g.unit).q; if (n.why.indexOf(r.name) < 0) n.why.push(r.name); (n.meals = n.meals || []).push({ m: mm, need: toBase(num(g.qty) * scale, g.unit) });
+          if (!whyW[key]) whyW[key] = []; if (whyW[key].indexOf(r.name) < 0) whyW[key].push(r.name);
+          matchStock(g.name, { leftovers: true }).forEach(function (i) { var a = itemQtyIn(i, num(g.qty) * scale, g.unit); if (a != null) recAmt[i.id] = (recAmt[i.id] || 0) + a; });
+        });
+      }
+      upEntries(mm).forEach(function (e) { if (upState(e).state !== 'ok') return; var x = Math.max(0, num(e.qty) - (recAmt[e.key] || 0)); if (x > 0) ear[e.key] = (ear[e.key] || 0) + x; });   /* a slotted extra reserves stock; the part the recipe already uses is not reserved twice */
     });
-  });
-  var listed = {}; all('shop').forEach(function (x) { if (!x.ticked) listed[LC.key(x.name)] = 1; });
-  var out = [];
-  Object.keys(need).forEach(function (k) {
-    var n = need[k], baseU = unitBase(n.unit)[0], have = 0;
-    var ms = matchStock(n.name, { leftovers: true }), comparable = 0;
-    ms.forEach(function (i) { var a = itemAmountAs(i, n.unit); if (a != null) { have += toBase(a, n.unit).q; comparable++; } });   /* v2.08: pack sizes count (3 tins of 400 g = 1200 g); v2.09: leftovers count */
-    var buy = n.q - have; if (buy <= 0.0001) return;
-    var chkOnly = ms.length && !comparable;
-    if (chkOnly && (n.meals || []).length && n.meals.every(function (x) { return haveOkValid(x.m, n.name, ms, x.need); })) return;   /* Pete said he has enough, and nothing has changed since */   /* v2.09: the name matches but the units cannot be compared: say check, not missing */
-    out.push({ check: !!chkOnly, key: k, name: n.name, qty: round1(fromBase(buy, n.unit)), unit: n.unit, aisle: n.aisle, why: n.why.join('; '), onList: !!listed[LC.key(n.name)] });
-  });
-  return out.sort(function (a, b) { return (a.aisle < b.aisle ? -1 : a.aisle > b.aisle ? 1 : a.name < b.name ? -1 : 1); });
+    var buyNow = {}, info = {};
+    Object.keys(need).forEach(function (k) {
+      var n = need[k], have = 0, comparable = 0, ms = matchStock(n.name, { leftovers: true });
+      ms.forEach(function (i) {
+        var q = Math.max(0, num(i.qty) - Math.min(num(ear[i.id] || 0), num(i.qty)));
+        var a = itemAmountAs({ qty: q, unit: i.unit, packSize: i.packSize, packUnit: i.packUnit }, n.unit); if (a != null) { have += toBase(a, n.unit).q; comparable++; }   /* v2.08: pack sizes count; v2.09: leftovers count */
+      });
+      buyNow[k] = Math.max(0, n.q - have); info[k] = { ms: ms, chkOnly: !!(ms.length && !comparable) };
+    });
+    if (w === off) {
+      var listedOpen = all('shop').filter(function (x) { return !x.ticked; });
+      Object.keys(need).forEach(function (k) {
+        var n = need[k], d = buyNow[k] - (prevBuy[k] || 0); if (d <= 0.0001) return;
+        if (info[k].chkOnly && (n.meals || []).length && n.meals.every(function (x) { return haveOkValid(x.m, n.name, info[k].ms, x.need); })) return;   /* Pete said he has enough, and nothing has changed since */
+        var lk = LC.key(n.name), lq = 0, incomparable = false, lines = listedOpen.filter(function (x) { return LC.key(x.name) === lk; });
+        lines.forEach(function (x) { if (sameDim(x.unit || '', n.unit || '')) lq += toBase(x.qty, x.unit).q; else incomparable = true; });
+        var addB = lines.length ? (incomparable ? 0 : Math.min(d, buyNow[k] - lq)) : d; if (addB < 0.0001) addB = 0;
+        rows.push({ check: info[k].chkOnly, key: k, name: n.name, qty: round1(fromBase(d, n.unit)), unit: n.unit, aisle: n.aisle, why: (whyW[k] || n.why).join('; '), onList: !info[k].chkOnly && lines.length > 0 && addB === 0, partial: lines.length > 0 && !incomparable && addB > 0, addQty: round1(fromBase(addB, n.unit)), listedQty: round1(fromBase(lq, n.unit)) });
+      });
+    }
+    prevBuy = buyNow;
+  }
+  rows.sort(function (a, b) { return (a.aisle < b.aisle ? -1 : a.aisle > b.aisle ? 1 : a.name < b.name ? -1 : 1); });
+  _wnCache.o[off] = rows; return rows;
 }
+var _wnCache = { v: -1, t: '', o: {} };
 function needBlock() {
-  var nd = weekNeeds(), todo = nd.filter(function (x) { return !x.onList && !x.check; });
-  var h = '<details class="fold" style="margin:0 0 14px"' + (ui.needOpen ? ' open' : '') + ' id="needBox"><summary>Missing for this week\'s dishes · ' + todo.length + (nd.length > todo.length ? ' (' + (nd.length - todo.length) + ' already listed)' : '') + '</summary>';
-  if (!nd.length) h += '<p class="empty small">Everything planned this week is covered by stock.</p>';
+  var off = ui.wkOff || 0, nd = weekNeeds(off), todo = nd.filter(function (x) { return !x.onList && !x.check; });
+  var h = '<details class="fold" style="margin:0 0 14px"' + (ui.needOpen ? ' open' : '') + ' id="needBox"><summary style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Missing for ' + (off === 0 ? 'this week\'s dishes' : off === 1 ? 'next week\'s dishes' : 'the week of ' + fmtD(wkMon(off), true)) + ' · ' + todo.length + (nd.length > todo.length ? ' (' + (nd.length - todo.length) + ' already listed)' : '') + '</span>' + wkNav(off) + '</summary>';
+  if (!nd.length) h += '<p class="empty small">' + (off === 0 ? 'Everything planned this week is covered by stock.' : weekMeals(wkMon(off)).some(function (m) { return m.status === 'planned'; }) ? 'Everything planned that week is covered by stock.' : 'Nothing planned for that week yet.') + '</p>';
   nd.forEach(function (x, k) {
-    h += '<div class="row"><span class="grow"><b>' + esc(x.name) + '</b> <span class="mut small">' + esc(fmtQty(x.qty, x.unit)) + '</span><div class="mut small">' + esc(x.why) + '</div></span>' + (x.check ? '<span class="tag t-mut">check stock</span>' : x.onList ? '<span class="tag t-green">On list</span>' : '<button class="btn alt sm" data-act="needAdd" data-v="' + k + '">+ Add</button>') + '</div>';
+    h += '<div class="row"><span class="grow"><b>' + esc(x.name) + '</b> <span class="mut small">' + esc(fmtQty(x.qty, x.unit)) + '</span><div class="mut small">' + esc(x.why) + '</div></span>' + (x.check ? '<span class="tag t-mut">check stock</span>' : x.onList ? '<span class="tag t-green">On list</span>' : x.partial ? '<span class="tag t-green">' + esc(fmtQty(x.listedQty, x.unit)) + ' listed</span> <button class="btn alt sm" data-act="needAdd" data-v="' + k + '">+ Add ' + esc(fmtQty(x.addQty, x.unit)) + ' more</button>' : '<button class="btn alt sm" data-act="needAdd" data-v="' + k + '">+ Add</button>') + '</div>';
   });
   if (todo.length) h += '<div class="btns" style="margin-top:8px"><button class="btn sm" data-act="needAdd" data-v="all">Add all ' + todo.length + '</button></div>';
   return h + '</details>';
@@ -1995,6 +2027,7 @@ NEWSHEET.meal = function (s) {
   h += '<div class="grid2"><div><label class="f" for="mePortions">Portions</label><input type="number" inputmode="decimal" id="mePortions" value="' + esc(m.portions || '') + '"></div><div><label class="f" for="meDay">Day</label><select id="meDay">' + opt('', 'Any day', m.day || '') + [0, 1, 2, 3, 4, 5, 6].map(function (d) { var dt = addDays(s.mon, d); return opt(dt, fmtD(dt, true), m.day || ''); }).join('') + '</select></div></div>';
   h += '<label class="f" for="meNote">Note</label><input type="text" id="meNote" value="' + esc(m.note || '') + '">';
   h += prepSheetHtml(m, s);
+  h += upSheetHtml(m, s);
   h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="mealSave" data-id="' + esc(m.id) + '">Save</button>' + (m.recipeId && get(m.recipeId) ? '<button class="btn alt" data-act="recipeOpen" data-id="' + m.recipeId + '">Recipe</button>' : '') + '<button class="btn danger" data-act="mealRemove" data-id="' + esc(m.id) + '">Remove</button></div>';
   return h;
 };
@@ -2077,6 +2110,145 @@ NEWSHEET.addMeal = function (s) {
   return h;
 };
 
+/* ═══════════ v2.34: weeks ahead and "Slot in" (use-up extras saved on the meal as useUp: [{key, qty, unit, name}]) ═══════════ */
+var WK_MAX = 4;
+function wkMon(off) { return addDays(mondayOf(todayStr()), 7 * off); }
+function wkNav(off) {
+  var b = 'class="btn alt sm" style="min-width:34px;padding:0 8px"';
+  return '<span style="display:inline-flex;align-items:center;gap:4px;text-transform:none;letter-spacing:0;font-weight:400"><button ' + b + ' aria-label="Previous week" data-act="wkGo" data-v="-1"' + (off <= 0 ? ' disabled' : '') + '>‹</button><span class="mut small" style="min-width:78px;text-align:center">' + (off === 0 ? 'This week' : off === 1 ? 'Next week' : fmtD(wkMon(off))) + '</span><button ' + b + ' aria-label="Next week" data-act="wkGo" data-v="1"' + (off >= WK_MAX ? ' disabled' : '') + '>›</button></span>';
+}
+ACT.wkGo = function (e, v) { if (e && e.preventDefault) e.preventDefault(); ui.wkOff = Math.max(0, Math.min(WK_MAX, (ui.wkOff || 0) + num(v))); render({ keepSheet: true }); };
+function upEntries(m) { return (m && Array.isArray(m.useUp) ? m.useUp : []).filter(function (e) { return e && typeof e.key === 'string' && num(e.qty) > 0; }); }
+function upState(e) {   /* gone: the item is used up or removed; check: its unit changed since slotting, so the saved amount is not trusted */
+  var i = get(e.key); if (!i || !(num(i.qty) > 0)) return { state: 'gone', item: null };
+  if (e.unit && String(e.unit) !== String(i.unit || '')) return { state: 'check', item: i };
+  return { state: 'ok', item: i };
+}
+var _avCache = { v: -1, t: '', pool: {}, list: [] };
+function availFor(off) {   /* the stock check for week `off`, with the stock the earlier weeks use already taken out */
+  var t = todayStr(); if (_avCache.v !== storeVer || _avCache.t !== t) _avCache = { v: storeVer, t: t, pool: {}, list: [] };
+  while (_avCache.list.length <= off) { var w = _avCache.list.length, mon = wkMon(w), meals = weekMeals(mon); _avCache.list.push({ mon: mon, meals: meals, avail: weekAvail(meals, _avCache.pool) }); }
+  return _avCache.list[off];
+}
+var _smCache = { v: -1, t: '', m: {} };
+function slotMap() {   /* item id -> [{off, mon, mid, text, state}] for planned meals in this week and the next four */
+  var t = todayStr(); if (_smCache.v === storeVer && _smCache.t === t) return _smCache.m;
+  var out = {};
+  for (var w = 0; w <= WK_MAX; w++) { var mon = wkMon(w); weekMeals(mon).forEach(function (m) { if (m.status !== 'planned') return; upEntries(m).forEach(function (e) { (out[e.key] = out[e.key] || []).push({ off: w, mon: mon, mid: m.id, text: mealName(m), qty: num(e.qty), state: upState(e).state }); }); }); }
+  _smCache = { v: storeVer, t: t, m: out }; return out;
+}
+function upWeekItems(off) {   /* stock due within the week shown (this week also includes anything already past its date), fridge and leftovers first, then by date; no spices, boxes or pets */
+  var mon = wkMon(off), end = addDays(mon, 6);
+  function rk(i) { return locType(i.loc) !== 'freezer' && (i.kind === 'leftover' || locType(i.loc) === 'fridge') ? 0 : 1; }
+  return all('item').filter(function (i) {
+    if (isBox(i.loc) || softDated(i) || i.kind === 'pet' || !(num(i.qty) > 0)) return false;
+    var d = itemDate(i); if (!d) return false; return off === 0 ? d <= end : d >= mon && d <= end;
+  }).sort(function (a, b) { return rk(a) - rk(b) || byUseBy(a, b); });
+}
+function slotTags(i, mon) {
+  var h = '', sm = (slotMap()[i.id] || []).filter(function (x) { return !mon || x.mon === mon; });
+  sm.forEach(function (x) { h += ' <span class="tag ' + (x.state === 'ok' ? 't-green' : 't-amber') + '">Slotted: ' + esc(x.text) + (mon ? '' : ' · ' + (x.off === 0 ? 'this week' : x.off === 1 ? 'next week' : fmtD(x.mon))) + (x.state === 'check' ? ' · check amount' : '') + '</span>'; });
+  return h;
+}
+function slotStrip(i) {
+  var tags = slotTags(i);
+  return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 2px 0"><span class="small">' + tags + '</span><button class="btn alt sm" data-act="slotOpen" data-id="' + esc(i.id) + '">Slot in</button></div>';
+}
+function useUpBlock(off) {
+  var mon = wkMon(off), items = upWeekItems(off), map = recipeUseMap(), rids = {};
+  weekMeals(mon).forEach(function (m) { if (m.status === 'planned' && m.recipeId) rids[m.recipeId] = 1; });
+  var tk = 'uu:' + mon, open = ui.todayOpen && ui.todayOpen[tk] !== undefined ? ui.todayOpen[tk] : items.length > 0;
+  var h = '<details class="fold" data-tk="' + esc(tk) + '"' + (open ? ' open' : '') + ' style="margin:14px 0 0"><summary>Use these up · ' + items.length + '</summary>';
+  if (!items.length) h += '<p class="empty small">Nothing is due ' + (off ? 'that week.' : 'by the end of this week.') + '</p>';
+  items.forEach(function (i) {
+    var inRec = (map[i.id] || []).filter(function (x) { return rids[x.r.id]; })[0];
+    h += '<div class="row"><span class="grow click" data-act="editItem" data-id="' + esc(i.id) + '" style="cursor:pointer;min-width:0"><b>' + esc(i.name) + '</b> ' + dateTag(i) + (i.kind === 'leftover' ? ' <span class="tag t-green">Leftover</span>' : '') + slotTags(i, mon) + (inRec ? ' <span class="tag t-blue">In ' + esc(inRec.r.name) + '</span>' : '') +
+      '<div class="mut small">' + esc(fmtItemQty(i)) + ' · ' + esc(locName(i.loc)) + '</div></span><button class="btn alt sm" data-act="slotOpen" data-id="' + esc(i.id) + '" data-v="' + mon + '">Slot in</button></div>';
+  });
+  return h + '</details>';
+}
+function upExtrasHtml(m, a, mon) {   /* extras slotted onto a planned meal, with what has become of them */
+  var h = '';
+  ((a && a.up) || []).forEach(function (u) {
+    var tag = u.state === 'ok' ? '<span class="tag t-green">use up</span>' : u.state === 'gone' ? '<span class="tag t-amber">gone</span>' : u.state === 'short' ? '<span class="tag t-amber">only ' + esc(fmtQty(u.got, u.unit)) + '</span>' : '<span class="tag t-amber">check amount</span>';
+    var act = u.state === 'check' ? '<button class="btn alt sm" data-act="slotOpen" data-id="' + esc(u.key) + '" data-mid="' + esc(m.id) + '" data-v="' + mon + '">Fix</button>' : u.state === 'gone' ? '<button class="btn alt sm" data-act="siRm" data-id="' + esc(m.id) + '" data-k="' + esc(u.key) + '" data-v="' + mon + '">Remove</button>' : '';
+    h += '<div class="row small" style="padding:3px 0;align-items:center"><span>+ <b>' + esc(u.name || 'Item') + '</b> <span class="mut">' + esc(fmtQty(u.qty, u.unit)) + '</span> ' + tag + '</span>' + act + '</div>';
+  });
+  return h;
+}
+function upSheetHtml(m, s) {
+  var es = upEntries(m); if (!es.length) return '';
+  var h = '<section class="sec"><p class="lbl">Use up with this meal</p>';
+  es.forEach(function (e) {
+    var st = upState(e), i = st.item;
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0" class="small"><span><b>' + esc(i ? i.name : (e.name || 'Item')) + '</b> ' + esc(fmtQty(e.qty, e.unit)) + (st.state === 'gone' ? ' <span class="tag t-amber">gone</span>' : st.state === 'check' ? ' <span class="tag t-amber">check amount</span>' : '') + '</span><button class="btn danger sm" data-act="siRm" data-id="' + esc(m.id) + '" data-k="' + esc(e.key) + '" data-v="' + s.mon + '">Remove</button></div>';
+  });
+  return h + '</section>';
+}
+ACT.siRm = function (e, v, el) {
+  var mon = v, mid = el.getAttribute('data-id'), k = el.getAttribute('data-k');
+  editWeek(mon, function (ms) { var m = ms.filter(function (x) { return x.id === mid; })[0]; if (!m || !m.useUp) return; m.useUp = m.useUp.filter(function (u) { return u.key !== k; }); if (!m.useUp.length) delete m.useUp; });
+  render({ keepSheet: true }); if (ui.sheet && ui.sheet.type === 'meal') renderSheet(); publishCard(); toast('Taken off the meal');
+};
+function nextMealId(mon, meal, ms) {   /* wk-<monday>-<slot>-<n>: n is the next free number across every meal in the week record, whatever its status; a day is never read from an id */
+  var mx = 0, re = new RegExp('-' + meal + '-(\\d+)$'); ms.forEach(function (m) { var x = re.exec(String(m.id || '')); if (x) mx = Math.max(mx, num(x[1])); });
+  var id = 'wk-' + mon + '-' + meal + '-' + (mx + 1); while (ms.some(function (m) { return m.id === id; })) id += 'x'; return id;
+}
+ACT.slotOpen = function (e, v, el) {
+  var id = el.getAttribute('data-id'), i = get(id); if (!i) return;
+  var off = ui.wkOff || 0; if (v) { var o = Math.round((parseD(v) - parseD(wkMon(0))) / (7 * 86400000)); if (o >= 0 && o <= WK_MAX) off = o; }
+  var mid = el.getAttribute('data-mid') || '';
+  openSheet({ type: 'slotIn', id: id, off: off, mid: mid, mode: mid ? 'attach' : '', rid: '', meal: '', qty: null });
+};
+ACT.siSet = function (e, v, el) {
+  var s = ui.sheet; if (!s || s.type !== 'slotIn') return;
+  if (document.getElementById('siQty')) s.qty = val('siQty'); if (document.getElementById('siPt')) s.pt = val('siPt');
+  var k = el.getAttribute('data-k'); s[k] = k === 'off' ? num(v) : v; if (k === 'off') { s.mid = ''; s.rid = ''; }
+  renderSheet();
+};
+NEWSHEET.slotIn = function (s) {
+  var i = get(s.id); if (!i) return sheetHead('Slot in', '') + '<p class="empty">That item is not in stock any more.</p>';
+  var mon = wkMon(s.off), planned = weekMeals(mon).filter(function (m) { return m.status === 'planned'; }), mode = s.mode || (planned.length ? 'attach' : 'recipe');
+  var old = planned.reduce(function (a, m) { return a || upEntries(m).filter(function (x) { return x.key === i.id; })[0]; }, null);
+  var qty = s.qty != null ? s.qty : (old ? old.qty : i.qty);
+  var h = sheetHead('Slot in: ' + esc(i.name), esc(fmtItemQty(i)) + (itemDate(i) ? ' · ' + fmtD(itemDate(i)) : ''));
+  h += '<label class="f">Which week</label><div class="seg" role="group" aria-label="Week">' + [0, 1, 2, 3, 4].map(function (w) { return '<button class="' + (s.off === w ? 'on' : '') + '" data-act="siSet" data-k="off" data-v="' + w + '">' + (w === 0 ? 'This' : w === 1 ? 'Next' : fmtD(wkMon(w))) + '</button>'; }).join('') + '</div>';
+  h += '<label class="f" for="siQty">How much (' + esc(i.unit || 'each') + ', for the whole meal)</label><input type="number" inputmode="decimal" id="siQty" value="' + esc(qty) + '">';
+  h += '<label class="f">How</label><div class="seg" role="group" aria-label="How">' + [['attach', 'Side or extra on a meal'], ['recipe', 'New meal from a recipe']].map(function (x) { return '<button class="' + (mode === x[0] ? 'on' : '') + '" data-act="siSet" data-k="mode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  if (mode === 'attach') {
+    h += '<p class="lbl" style="margin:14px 0 6px">Planned meals, ' + (s.off === 0 ? 'this week' : s.off === 1 ? 'next week' : 'week of ' + fmtD(mon, true)) + '</p>';
+    if (!planned.length) h += '<p class="empty small">No planned meals that week. Choose "New meal from a recipe".</p>';
+    h += '<div style="display:grid;gap:6px">' + planned.map(function (m) { var sl = (MEALS.filter(function (x) { return x[0] === m.meal; })[0] || ['', m.meal || ''])[1]; return '<button class="btn ' + (s.mid === m.id ? '' : 'alt') + '" style="text-align:left;justify-content:flex-start" data-act="siSet" data-k="mid" data-v="' + esc(m.id) + '">' + esc(sl) + ' · ' + esc(mealName(m)) + (m.day ? ' · ' + fmtD(m.day, true) : '') + (upEntries(m).some(function (x) { return x.key === i.id; }) ? ' (already slotted)' : '') + '</button>'; }).join('') + '</div>';
+  } else {
+    var rs = (recipeUseMap()[i.id] || []).slice(0, 10), rec = s.rid && get(s.rid), cur = s.meal || (rec && recMeals(rec)[0]) || 'dinner';
+    h += '<p class="lbl" style="margin:14px 0 6px">Recipes that use this</p>';
+    if (!rs.length) h += '<p class="empty small">No recipe uses this item.</p>';
+    h += '<div style="display:grid;gap:6px">' + rs.map(function (x) { return '<button class="btn ' + (s.rid === x.r.id ? '' : 'alt') + '" style="text-align:left;justify-content:flex-start" data-act="siSet" data-k="rid" data-v="' + esc(x.r.id) + '">' + esc(x.r.name) + (x.missing ? ' · missing ' + x.missing : ' · all here') + '</button>'; }).join('') + '</div>';
+    if (rec) {
+      h += '<label class="f">Meal</label><div class="seg" role="group" aria-label="Meal">' + MEALS.slice(0, 3).map(function (x) { return '<button class="' + (cur === x[0] ? 'on' : '') + '" data-act="siSet" data-k="meal" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+      h += '<label class="f" for="siPt">Portions</label><input type="number" inputmode="decimal" id="siPt" value="' + esc(s.pt != null ? s.pt : (rec.servings || 2)) + '">';
+    }
+  }
+  h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="siSave">Slot in</button></div>';
+  return h;
+};
+ACT.siSave = function () {
+  var s = ui.sheet; if (!s || s.type !== 'slotIn') return; var i = get(s.id); if (!i) { toast('That item is gone'); return; }
+  var q = num(val('siQty')); if (!(q > 0)) { toast('Say how much'); return; } if (q > num(i.qty)) { q = num(i.qty); toast('Only ' + fmtQty(i.qty, i.unit) + ' in stock'); }
+  var mon = wkMon(s.off), mode = s.mode || (weekMeals(mon).some(function (m) { return m.status === 'planned'; }) ? 'attach' : 'recipe'), msg;
+  if (mode === 'attach') {
+    if (!s.mid) { toast('Pick a meal'); return; }
+    editWeek(mon, function (ms) { var m = ms.filter(function (x) { return x.id === s.mid; })[0]; if (!m) return; m.useUp = (m.useUp || []).filter(function (x) { return x.key !== i.id; }).concat({ key: i.id, qty: q, unit: i.unit || '', name: i.name }); });
+    msg = 'Slotted in as an extra';
+  } else {
+    var rec = s.rid && get(s.rid); if (!rec) { toast('Pick a recipe'); return; }
+    var meal = s.meal || recMeals(rec)[0] || 'dinner', pt = num(val('siPt')) || num(rec.servings) || 2;
+    editWeek(mon, function (ms) { ms.push({ id: nextMealId(mon, meal, ms), meal: meal, text: rec.name, status: 'planned', portions: pt, recipeId: rec.id }); });
+    msg = 'Added ' + rec.name + ' to the week';
+  }
+  closeSheet(); render(); publishCard(); toast(msg);
+};
+
 function toast(m, o) {
   var t = document.getElementById('toast'); t.textContent = m; t.style.display = 'block';
   if (o && o.undo) { var b = document.createElement('button'); b.className = 'link'; b.style.cssText = 'margin-left:12px;color:inherit'; b.textContent = 'Undo'; b.onclick = function () { t.style.display = 'none'; o.undo(); }; t.appendChild(b); }
@@ -2103,14 +2275,18 @@ ACT.amSave = function () {
   closeSheet(); render(); publishCard(); toast('Added to the week');
 };
 ACT.needAdd = function (e, v) {
-  var nd = weekNeeds(), mon = mondayOf(todayStr()), n = 0, held = 0;
+  var off = ui.wkOff || 0, nd = weekNeeds(off), mon = wkMon(off), n = 0, held = 0;
   nd.forEach(function (x, k) {
     if (x.onList || x.check || (v !== 'all' && String(v).split(',').indexOf(String(k)) < 0)) return;
     var sst = shopStateFor(x.name);   // by name: adding twice never doubles it, whatever id chat or Pete used; a hand-ticked line stays ticked (just bought); an import-closed one is left closed and a new open line is added
     if (sst === 'held') { held++; return; }
-    if (sst === 'open') return;
+    if (sst === 'open') {   // v2.34: an open line only covers its own quantity; top it up with what is still missing (several weeks, or two meals short of the same item)
+      var ln = all('shop').filter(function (y) { return !y.ticked && LC.key(y.name) === LC.key(x.name) && sameDim(y.unit || '', x.unit || ''); })[0];
+      if (!ln || !(x.addQty > 0)) return;
+      var lc = clone(ln); lc.qty = round1(num(lc.qty) + fromBase(toBase(x.addQty, x.unit).q, lc.unit)); if (x.why && String(lc.why || '').indexOf(x.why) < 0) lc.why = (lc.why ? lc.why + '; ' : '') + x.why; put(lc); n++; return;
+    }
     var id = freeShopId('shop_wk_' + mon + '_' + x.key.replace(/[^a-z0-9|]+/g, '_').replace(/\|/g, '_'));
-    put({ id: id, name: x.name, qty: x.qty, unit: x.unit, aisle: x.aisle, why: x.why, origin: 'week', shop: '', ticked: false }); n++;
+    put({ id: id, name: x.name, qty: x.addQty > 0 ? x.addQty : x.qty, unit: x.unit, aisle: x.aisle, why: x.why, origin: 'week', shop: '', ticked: false }); n++;
   });
   ui.needOpen = true; render(); publishCard(); toast(n ? n + ' added to the list' : held ? 'Ticked on the list: add it to stock first' : 'Already on the list');
 };
