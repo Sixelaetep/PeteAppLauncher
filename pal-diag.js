@@ -184,7 +184,7 @@
   }
 
   /* -- 1.8.0 (R41, SUITE-20): the Versions section. Pure: frame rows, a contract reader and the app list go in, lines come out. -- */
-  var VER_APPS = [['gigs', 'Gigs & Trips'], ['gym', 'Gym Tracker'], ['budget', 'On Budget'], ['reading', 'Reading Tracker'], ['screen', 'Film & TV'],
+  var VER_APPS = [['gym', 'Gym Tracker'], ['budget', 'On Budget'], ['reading', 'Reading Tracker'], ['screen', 'Film & TV'],
                   ['fortnight', '9-Day Fortnight'], ['claims', 'Claim Tracker'], ['horizon', 'Horizon'], ['vault', 'HTML Vault'], ['fantasy', 'Fantasy Football']];
   function versionLines(frames, readContract, launcherVersion, apps) {
     var L = [], bad = 0, noVer = 0, list = apps || VER_APPS;
