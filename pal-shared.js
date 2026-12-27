@@ -615,6 +615,8 @@ window.PalSync = (function () {
       localStorage.setItem(key, value);
       return { stored: true, mode: 'local', kb: kb };
     } catch (e) {
+      // 1.25.0 (STORAGE-2): a refused cache write used to be silent for apps that ignore the result (Larder). Report it once through the shared warning bar.
+      try { if (window.PalShared && window.PalShared.writeFailure) window.PalShared.writeFailure(key, e); } catch (x) {}
       return { stored: false, mode: 'failed', kb: kb, error: e, quota: _isQuotaError(e) };
     }
   }
@@ -1778,8 +1780,9 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.24.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
-  api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
+  api.VERSION = '1.25.0';   // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes.
+   // (older)    // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
+  api.SECTIONS = { config: '1.2', sync: '1.14', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
   api.fmtDate = fmtDate; api.fmtDateTime = fmtDateTime; api.parseDate = parseDate; api.ukDateInputs = ukDateInputs;
