@@ -1778,7 +1778,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.21.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
+  api.VERSION = '1.22.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
@@ -1855,7 +1855,7 @@ window.PalShared = (function () {
 
 /* ===== PalRail 1.0.0 (RAIL-1, 27 Dec 2026): the desktop left panel can collapse, and Settings and Sync sit at the foot of it, in every app.
    Desktop only (1100px and up). An app calls PalRail.init({app:'gym', bottom:['#syncChip','#tab-settings']}) once the page has loaded.
-   What it does: sets --pal-rail (232px open, 76px collapsed) on <html> for the app's own CSS to use, adds a "P" (Pete Apps) button at the top of the panel that collapses and opens it,
+   What it does: sets --pal-rail (232px open, 76px collapsed) on <html> for the app's own CSS to use, makes the app\'s own logo mark at the top of the panel (option logo) the button that collapses and opens it; with no logo option (the launcher) it adds a "P" (Pete Apps) button,
    remembers the choice per app (pal_rail_<app>; first visit starts collapsed below 1200px, so an iPad mini held sideways has room), and moves the listed
    elements (ids and handlers untouched) into a bottom bar of the panel, putting them back below 1100px. A collapsed panel shows icons only: text inside
    the bottom bar is hidden by font-size:0, so give an item an icon or a dot. It changes no data, storage or sync. ===== */
@@ -1882,7 +1882,9 @@ window.PalShared = (function () {
         var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'pal-rail-toggle'; btn.setAttribute('aria-label', 'Collapse or open the left panel');
         btn.textContent = 'P'; btn.title = 'Collapse or open the left panel';
         btn.onclick = function () { var min = !root.classList.contains('pal-rail-min'); apply(min); try { localStorage.setItem(KEY, min ? 'min' : 'open'); } catch (e) {} };
-        document.body.appendChild(btn);
+        var lg = o.logo ? document.querySelector(o.logo) : null;
+        if (lg) { lg.style.cursor = 'pointer'; lg.setAttribute('role', 'button'); lg.setAttribute('tabindex', '0'); lg.title = 'Collapse or open the left panel'; lg.addEventListener('click', btn.onclick); lg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); btn.onclick(); } }); }
+        else document.body.appendChild(btn);
         var bar = document.createElement('div'); bar.className = 'pal-rail-bottom'; document.body.appendChild(bar);
         var homes = [], mq = window.matchMedia('(min-width:1100px)');
         function place() {
