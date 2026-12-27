@@ -1778,7 +1778,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.22.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
+  api.VERSION = '1.23.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
@@ -1871,6 +1871,7 @@ window.PalShared = (function () {
     'html.pal-rail-min .pal-rail-bottom{align-items:center;padding:12px 6px 16px}html.pal-rail-min .pal-rail-bottom>*{font-size:0!important;gap:0!important}html.pal-rail-min .pal-rail-bottom>* svg{width:20px;height:20px}' +
     '}';
   function ready(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn); else fn(); }
+  var toggleFn = null;
   function init(o) {
     try {
       o = o || {}; var app = o.app || 'app', KEY = 'pal_rail_' + app, root = document.documentElement;
@@ -1884,7 +1885,8 @@ window.PalShared = (function () {
         btn.onclick = function () { var min = !root.classList.contains('pal-rail-min'); apply(min); try { localStorage.setItem(KEY, min ? 'min' : 'open'); } catch (e) {} };
         var lg = o.logo ? document.querySelector(o.logo) : null;
         if (lg) { lg.style.cursor = 'pointer'; lg.setAttribute('role', 'button'); lg.setAttribute('tabindex', '0'); lg.title = 'Collapse or open the left panel'; lg.addEventListener('click', btn.onclick); lg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); btn.onclick(); } }); }
-        else document.body.appendChild(btn);
+        else if (!o.noButton) document.body.appendChild(btn);
+        toggleFn = btn.onclick;
         var bar = document.createElement('div'); bar.className = 'pal-rail-bottom'; document.body.appendChild(bar);
         var homes = [], mq = window.matchMedia('(min-width:1100px)');
         function place() {
@@ -1899,5 +1901,5 @@ window.PalShared = (function () {
       });
     } catch (e) {}
   }
-  window.PalRail = { VERSION: '1.0.0', init: init };
+  window.PalRail = { VERSION: '1.1.0', init: init, toggle: function () { if (toggleFn) toggleFn(); } };
 })();
