@@ -1771,7 +1771,7 @@ window.PalShared = (function () {
       if (document.getElementById('palSuiteStyle')) return;
       var css = ':root{--pal-r-card:14px;--pal-r-pill:999px;--pal-r-input:10px;--pal-sp-1:4px;--pal-sp-2:8px;--pal-sp-3:12px;--pal-sp-4:16px;--pal-fs-min:11px;--pal-tap:44px}' +
         'button:focus-visible,a:focus-visible,summary:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):focus-visible{outline:2px solid var(--acc,var(--accent,#4cc9ff));outline-offset:2px}' +
-        '.pal-fab{position:fixed;right:max(16px,calc(50vw - 268px));bottom:calc(94px + env(safe-area-inset-bottom,0px));z-index:155;display:flex;align-items:center;gap:8px;height:52px;padding:0 20px 0 16px;border:0;border-radius:var(--fab-r,4px);background:var(--fab-bg,#cbf55c);color:var(--fab-tx,#17151c);font:800 15px/1 inherit;font-family:inherit;box-shadow:var(--fab-sh,0 6px 24px rgba(0,0,0,.35));cursor:pointer;-webkit-tap-highlight-color:transparent}' +
+        '.pal-fab{position:fixed;right:max(16px,calc(50vw - 268px));bottom:calc(94px + env(safe-area-inset-bottom,0px));z-index:155;display:flex;align-items:center;gap:8px;height:52px;padding:0 20px 0 16px;border:0;border-radius:var(--fab-r,14px);background:var(--fab-bg,#cbf55c);color:var(--fab-tx,#17151c);font:800 15px/1 inherit;font-family:inherit;box-shadow:var(--fab-sh,0 6px 24px rgba(0,0,0,.35));cursor:pointer;-webkit-tap-highlight-color:transparent}' +
         '.pal-fab:active{transform:scale(.97)}.pal-fab[hidden]{display:none}.pal-fab svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;flex:none}' +
         '@media (max-width:599px){.pal-fab{width:52px;padding:0;justify-content:center}.pal-fab .fab-tx{display:none}}@media (min-width:1100px){.pal-fab{display:none}}@media print{.pal-fab{display:none!important}}' +
         '@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}';
@@ -1780,7 +1780,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.25.0';   // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes.
+  api.VERSION = '1.26.0';   // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
    // (older)    // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.14', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
@@ -1889,12 +1889,35 @@ window.PalShared = (function () {
     '.pal-rail-bottom>*{position:static!important;width:auto!important;margin:0!important;transform:none!important}' +
     'html.pal-rail-min .pal-rail-bottom{align-items:center;padding:12px 6px 16px}html.pal-rail-min .pal-rail-bottom>*{font-size:0!important;gap:0!important}html.pal-rail-min .pal-rail-bottom>* svg{width:20px;height:20px}' +
     '}';
+  var ucss = '/* PalUnify 1.0.0 (UNI-1, 27 Dec 2026): one shape for the left panel and the phone bar in every app. Shapes only (sizes, corners, spacing, divider); each app keeps its own colours. */' +
+    'html:not(.embedded):not(.is-embedded) body{--pu-sh:0 1px 2px rgba(16,24,40,.10),0 4px 14px rgba(16,24,40,.12)}' +
+    '@media (max-width:1099px){' +
+    'html:not(.embedded):not(.is-embedded) body .tab-bar,html:not(.embedded):not(.is-embedded) body .main-nav,html:not(.embedded):not(.is-embedded) body div.tabs,html:not(.embedded):not(.is-embedded) body nav.tabs,html:not(.embedded):not(.is-embedded) body .rt-nav,html:not(.embedded):not(.is-embedded) body #tab-nav{position:fixed!important;left:14px!important;right:14px!important;top:auto!important;bottom:calc(14px + env(safe-area-inset-bottom,0px))!important;width:auto!important;max-width:512px!important;height:64px!important;margin:0 auto!important;padding:0 6px!important;gap:2px!important;transform:none!important;border-radius:32px!important;border:0!important;box-shadow:var(--pu-sh)!important;display:flex!important;align-items:center!important;justify-content:space-around!important;overflow:hidden}' +
+    'html:not(.embedded):not(.is-embedded) body .tab-bar>.tab-btn,html:not(.embedded):not(.is-embedded) body .main-nav>.tab-btn,html:not(.embedded):not(.is-embedded) body div.tabs>.tab-btn,html:not(.embedded):not(.is-embedded) body nav.tabs>.tab-btn,html:not(.embedded):not(.is-embedded) body nav.tabs>button:not(.tab-add),html:not(.embedded):not(.is-embedded) body .rt-nav>.rt-nav-btn,html:not(.embedded):not(.is-embedded) body #tab-nav>.tab-btn{flex:1 1 0!important;min-width:0!important;width:auto!important;max-width:none!important;height:52px!important;min-height:0!important;margin:0!important;padding:0 2px!important;border-radius:26px!important;gap:2px!important;font-size:11px!important;font-weight:700!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;border:0!important}' +
+    'html:not(.embedded):not(.is-embedded) body div.tabs>.tab-btn.active{background:var(--accent)!important;color:var(--accent-tx,#fff)!important}' +
+    'html:not(.embedded):not(.is-embedded) body div.tabs>.tab-btn .ti{width:auto!important;height:auto!important;background:none!important;color:inherit!important}' +
+    'html:not(.embedded):not(.is-embedded) body nav.tabs>.tab-btn.active{background:var(--acc)!important;color:var(--accTx,#fff)!important}' +
+    '}' +
+    '@media (min-width:1100px){' +
+    'html:not(.embedded):not(.is-embedded) body .tab-bar .tab-btn,html:not(.embedded):not(.is-embedded) body .main-nav .tab-btn,html:not(.embedded):not(.is-embedded) body div.tabs .tab-btn,html:not(.embedded):not(.is-embedded) body nav.tabs .tab-btn,html:not(.embedded):not(.is-embedded) body #tab-nav .tab-btn,html:not(.embedded):not(.is-embedded) body #side button[data-v],html:not(.embedded):not(.is-embedded) body .rt-nav .rt-nav-btn,html:not(.embedded):not(.is-embedded) body .rail-item,html:not(.embedded):not(.is-embedded) body #rail .nv{height:44px!important;min-height:44px!important;margin:0!important;border-radius:12px!important;font-weight:650!important}' +
+    'html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body .tab-bar .tab-btn,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body .main-nav .tab-btn,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body div.tabs .tab-btn,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body nav.tabs .tab-btn,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body #tab-nav .tab-btn,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body #side button[data-v],html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body .rt-nav .rt-nav-btn,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body .rail-item,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body #rail .nv{font-size:14px!important;padding:0 12px!important;gap:12px!important}' +
+    'html:not(.embedded):not(.is-embedded) body .tab-bar,html:not(.embedded):not(.is-embedded) body .main-nav,html:not(.embedded):not(.is-embedded) body div.tabs,html:not(.embedded):not(.is-embedded) body nav.tabs,html:not(.embedded):not(.is-embedded) body .rt-nav,html:not(.embedded):not(.is-embedded) body #tab-nav,html:not(.embedded):not(.is-embedded) body .rail-nav,html:not(.embedded):not(.is-embedded) body #rail,html:not(.embedded):not(.is-embedded) body #side{gap:4px!important}' +
+    'html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body .main-nav,html:not(.embedded):not(.is-embedded):not(.pal-rail-min) body #side{padding-left:16px!important;padding-right:16px!important}' +
+    'html:not(.embedded):not(.is-embedded) body .tab-bar,html:not(.embedded):not(.is-embedded) body .main-nav,html:not(.embedded):not(.is-embedded) body #side,html:not(.embedded):not(.is-embedded) body .rt-topbar,html:not(.embedded):not(.is-embedded) body #chrome,html:not(.embedded):not(.is-embedded) body .top-chrome,html:not(.embedded):not(.is-embedded) body aside.rail{border-right:1px solid var(--border,#2A303B)!important}' +
+    'html:not(.embedded):not(.is-embedded) body .rail-item.active{background:var(--accent)!important;color:var(--on-accent,#fff)!important;border-color:transparent!important}' +
+    'html:not(.embedded):not(.is-embedded) body nav.tabs .tab-btn.active{background:var(--acc)!important;color:var(--accTx,#fff)!important;border-color:transparent!important}' +
+    '}' +
+    '@media (min-width:1100px){' +
+    'html:not(.embedded):not(.is-embedded) body .rail-new,html:not(.embedded):not(.is-embedded) body .rail-add,html:not(.embedded):not(.is-embedded) body .rail-cta,html:not(.embedded):not(.is-embedded) body aside.rail .btn-primary,html:not(.embedded):not(.is-embedded) body aside.rail .btn-block{height:48px!important;border-radius:14px!important;font-weight:650!important}' +
+    'html:not(.embedded):not(.is-embedded) body .pal-rail-bottom>*:not(.tab-btn):not(.nv):not(button[data-v]){border-radius:15px!important}' +
+    '}';
   function ready(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn); else fn(); }
   var toggleFn = null;
   function init(o) {
     try {
       o = o || {}; var app = o.app || 'app', KEY = 'pal_rail_' + app, root = document.documentElement;
       if (!document.getElementById('pal-rail-css')) { var st = document.createElement('style'); st.id = 'pal-rail-css'; st.textContent = css; document.head.appendChild(st); }
+      if (!document.getElementById('pal-unify-css')) { var su = document.createElement('style'); su.id = 'pal-unify-css'; su.textContent = ucss; document.head.appendChild(su); }
       function saved() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
       function apply(min) { root.classList.toggle('pal-rail-min', !!min); try { window.dispatchEvent(new Event('resize')); } catch (e) {} }
       var s0 = saved(); apply(s0 ? s0 === 'min' : window.innerWidth < 1200);
@@ -1924,5 +1947,5 @@ window.PalShared = (function () {
       });
     } catch (e) {}
   }
-  window.PalRail = { VERSION: '1.2.0', init: init, tileHtml: tileHtml, toggle: function () { if (toggleFn) toggleFn(); } };
+  window.PalRail = { VERSION: '1.3.0', init: init, tileHtml: tileHtml, toggle: function () { if (toggleFn) toggleFn(); } };
 })();
