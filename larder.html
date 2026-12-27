@@ -8,7 +8,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Food v2.35</title>
+<title>Food v2.36</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -274,7 +274,7 @@ nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 </head>
 <body>
 <aside id="rail" aria-label="Larder"></aside>
-<header class="top"><div style="display:flex;align-items:center;gap:10px"><span class="stamp">Food</span><span class="sub" id="topSub"></span><span class="sub" style="opacity:.6">v2.35</span></div><button class="chip local" id="syncChip" data-act="datasheet">Local</button></header>
+<header class="top"><div style="display:flex;align-items:center;gap:10px"><span class="stamp">Food</span><span class="sub" id="topSub"></span><span class="sub" style="opacity:.6">v2.36</span></div><button class="chip local" id="syncChip" data-act="datasheet">Local</button></header>
 <main id="main"></main>
 <aside id="pane" aria-label="Details"></aside>
 <nav class="tabs" id="tabs" aria-label="Larder sections"></nav>
@@ -282,11 +282,12 @@ nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 <div id="sheet" role="dialog" aria-modal="true"><div class="scrim" data-act="closeSheet"></div><div class="panel" id="sheetPanel"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="pal-shared.js?v=1.26.0"></script>
+<script src="pal-store.js?v=1.3.0"></script>
 <script>
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.35';
+var PAL_APP_VERSION = '2.36';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -590,16 +591,40 @@ var TABS = [['today', 'Today'], ['useup', 'Use up'], ['shop', 'Shop'], ['stock',
    base: id -> the updated_at this device last knew for that record: before saving, the cloud copy is compared with it so
    a change made by Claude or another device is shown, never overwritten. */
 var store = { recs: {}, pending: {}, base: {} };
-function load() {
-  try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); storeVer++; store.recs = o.recs || {}; store.pending = o.pending || {}; store.base = o.base || {}; } } catch (e) { store.recs = {}; }
+/* v2.36 (STORAGE-7): the device copy of the store lives in IndexedDB through pal-store.js, not the shared localStorage allowance (about 770 KB freed). Records, the pending map, the base
+   stamps, the conflict check, the sync calls and backup are untouched: only where the device keeps its working copy moves, the same way as Gym v2.179. save() writes localStorage FIRST (as
+   before), then starts the database write; the store removes the localStorage copy only after the database confirms the same text. Start-up uses the NEWER of the two copies (envelope
+   field t, device-local, never synced). If the database is unavailable Larder behaves exactly as before. Cloud pulls wait until Larder has loaded its copy, so unsent edits are never overwritten. */
+var booted = false, wantPull = false, hadLegacy = false, chosenRaw = null;
+function parseStore(raw) { try { var o = JSON.parse(raw); return (o && typeof o === 'object') ? o : null; } catch (e) { return null; } }
+function applyStore(o) { storeVer++; store.recs = o.recs || {}; store.pending = o.pending || {}; store.base = o.base || {}; }
+function pickRaw() {
+  var ls = null; try { ls = localStorage.getItem(KEY); } catch (e) {}
+  if (!window.PalStore) return ls;
+  var st = PalStore.getBoth(KEY).store;
+  hadLegacy = ls != null;
+  var pick;
+  if (st == null) pick = ls;
+  else if (ls == null) pick = st;
+  else { var a = parseStore(ls), b = parseStore(st); pick = ((b && b.t) || 0) > ((a && a.t) || 0) ? st : ls; }
+  chosenRaw = pick;
+  return pick;
 }
+function load() {
+  try { var raw = pickRaw(); if (raw) { var o = parseStore(raw); if (o) applyStore(o); } } catch (e) { store.recs = {}; }
+}
+try { if (window.PalStore) PalStore.onWriteFail = function () { try { if (window.PalShared && PalShared.writeFailure) PalShared.writeFailure('Larder', new Error('QuotaExceededError')); } catch (e) {} }; } catch (e) {}
 function save() {
-  var body = JSON.stringify({ v: 2, recs: store.recs, pending: store.pending, base: store.base });
+  var body = JSON.stringify({ v: 2, t: Date.now(), recs: store.recs, pending: store.pending, base: store.base });
   try {
-    if (window.PalSync && PalSync.cacheSet) PalSync.cacheSet(KEY, body, { maxKB: 2500, cloudSafe: true });
+    if (window.PalStore) {
+      try { localStorage.setItem(KEY, body); } catch (e) { /* the database copy below still holds it; onWriteFail warns if that fails too */ }
+      PalStore.setItem(KEY, body, { now: true });
+    } else if (window.PalSync && PalSync.cacheSet) PalSync.cacheSet(KEY, body, { maxKB: 2500, cloudSafe: true });
     else localStorage.setItem(KEY, body);
   } catch (e) {}
 }
+
 function kindOf(id) { id = String(id); if (id === 'settings') return 'settings'; return id.split('_')[0]; }
 var storeVer = 0, _allCache = { v: -1, k: {} };
 function all(kind) {
@@ -665,6 +690,7 @@ function pushNow(id) {
   });
 }
 function pull() {
+  if (!booted) { wantPull = true; return Promise.resolve(); }   /* v2.36: wait until the device copy is loaded */
   if (!window.PalSync || !PalSync.hasSession()) return Promise.resolve();
   if (pulling) return pulling;
   setSync('busy');
@@ -2770,7 +2796,7 @@ window.addEventListener('message', function (e) {
   if (e.data.type === 'LARDER_RELOAD') { load(); render({ keepSheet: true }); pull(); }
   if (e.data.type === 'LARDER_OPEN' || e.data.type === 'PAL_OPEN') { var v = { plan: 'today', week: 'today' }[e.data.view] || e.data.view; if (v && VIEWS[v]) { ui.tab = v; render(); } }
 });
-window.addEventListener('storage', function (e) { if (e.key === KEY) { load(); softRender(); } });
+window.addEventListener('storage', function (e) { if (e.key !== KEY || !booted) return; if (e.newValue != null) { var o = parseStore(e.newValue); if (o) { applyStore(o); softRender(); } } else if (!window.PalStore) { load(); softRender(); } });   /* v2.36: another window's save arrives as its new localStorage text; the removal after the database confirms is ignored */
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && Date.now() - lastPull > 60000) pull(); });
 setInterval(function () { if (document.visibilityState === 'visible' && Date.now() - lastPull > 60000) pull(); }, 30000);
 var _wasDesk = isDesk();
@@ -2794,8 +2820,16 @@ try {
     onNoSession: function () { setSync('local'); slog('No sign-in: open Larder through the launcher to sync'); }
   });
 } catch (e) { slog('Sync library not loaded'); }
-load();
-render();
+(function () {
+  var started = false;
+  var go = function () {
+    if (started) return; started = true;
+    load(); booted = true; render();
+    try { if (window.PalStore && PalStore.idb && hadLegacy && chosenRaw) PalStore.setItem(KEY, chosenRaw, { now: true, drop: true }); } catch (e) {}   /* v2.36: move the old localStorage copy across; removed once the database confirms */
+    if (wantPull) { wantPull = false; pull(); }
+  };
+  if (window.PalStore && !PalStore.isReady()) { PalStore.onReady(go); setTimeout(go, 1500); } else go();
+})();
 
 </script>
 </body>
