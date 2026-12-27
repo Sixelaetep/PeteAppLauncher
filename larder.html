@@ -9,7 +9,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Larder v2.28</title>
+<title>Larder v2.29</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -208,11 +208,27 @@ nav.tabs button{height:52px;border-radius:26px;padding:0 2px}
 /* v2.17 (LOOK-COLOUR): Larder gets its own terracotta tint and accent (option A). Colours only. Delete this block to go back. */
 :root{--bg:#F1E8E4;--surface:#FAF6F5;--surface2:#E9DDD8;--border:#BFA69B;--sep:#D7C8C1;--acc:#8B3B18;}
 :root[data-theme="dark"]{--bg:#1A120F;--surface:#2A1E19;--surface2:#3A2922;--border:#5D463C;--sep:#3B2C26;--acc:#E78155;}
+
+/* v2.29 (COOK-1): step-focus Follow recipe and the pinned timer bar */
+.cookcard{background:var(--surface);border:2px solid var(--ink);border-radius:4px;padding:18px 14px;margin-top:10px}
+.cook-k{margin:0 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);font-weight:700}
+.cook-t{font-family:var(--fd);font-size:25px;line-height:1.35}
+.cook-dur{background:var(--acc);color:var(--onink);border-radius:3px;padding:0 4px}
+.cook-chips{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}.cook-chips .chip{font-size:13px;padding:5px 10px}
+.cook-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.cook-nav .btn{min-width:96px;min-height:46px}
+body:has(#sheet.open) .pal-fab{display:none!important}
+#cookTimers{position:fixed;left:12px;right:12px;top:calc(8px + env(safe-area-inset-top,0px));z-index:300;max-width:736px;margin:0 auto;display:none;flex-direction:column;gap:6px}
+.ctimer{display:flex;align-items:center;gap:10px;background:var(--ink);color:var(--onink);padding:8px 10px;border-radius:4px}
+.ctimer b{font-family:var(--fd);font-size:20px}.ctimer span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.ctimer.done{background:var(--acc);color:var(--onink);animation:ctflash 1s steps(2) infinite}
+@keyframes ctflash{50%{opacity:.7}}
+@media (prefers-reduced-motion:reduce){.ctimer.done{animation:none}}
 </style>
 </head>
 <body>
 <aside id="rail" aria-label="Larder"></aside>
-<header class="top"><div style="display:flex;align-items:center;gap:10px"><span class="stamp">Larder</span><span class="sub" id="topSub"></span><span class="sub" style="opacity:.6">v2.28</span></div><button class="chip local" id="syncChip" data-act="datasheet">Local</button></header>
+<header class="top"><div style="display:flex;align-items:center;gap:10px"><span class="stamp">Larder</span><span class="sub" id="topSub"></span><span class="sub" style="opacity:.6">v2.29</span></div><button class="chip local" id="syncChip" data-act="datasheet">Local</button></header>
 <main id="main"></main>
 <aside id="pane" aria-label="Details"></aside>
 <nav class="tabs" id="tabs" aria-label="Larder sections"></nav>
@@ -224,7 +240,7 @@ nav.tabs button{height:52px;border-radius:26px;padding:0 2px}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.28';
+var PAL_APP_VERSION = '2.29';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
 /* ═══════════ constants ═══════════ */
@@ -854,7 +870,7 @@ function tidyName(n) {
 
 /* ═══════════ sheets ═══════════ */
 function openSheet(s) { ui.sheet = s; renderSheet(); document.getElementById('sheet').classList.add('open'); var f = document.querySelector('#sheetPanel input:not([type=hidden]):not([type=date]):not([type=checkbox])') || document.querySelector('#sheetPanel button'); if (f && s.type !== 'day') try { f.focus({ preventScroll: true }); } catch (e) {} }
-function closeSheet() { ui.sheet = null; document.getElementById('sheet').classList.remove('open'); document.getElementById('sheetPanel').innerHTML = ''; }
+function closeSheet() { if (ui.sheet && ui.sheet.type === 'follow' && typeof keepAwake === 'function') keepAwake(false); ui.sheet = null; document.getElementById('sheet').classList.remove('open'); document.getElementById('sheetPanel').innerHTML = ''; }
 function sheetHead(title, sub) { return '<div class="sheet-h"><div>' + (sub ? '<p class="lbl" style="border:0;margin:0">' + sub + '</p>' : '') + '<h2 style="font-size:22px">' + title + '</h2></div><button class="btn alt sm" aria-label="Close" data-act="closeSheet">Close</button></div>'; }
 function opt(v, label, cur) { return '<option value="' + esc(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(label) + '</option>'; }
 function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
@@ -1878,12 +1894,48 @@ NEWSHEET.recipeEdit = function (s) {
   h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="recipeSave" data-id="' + r.id + '">Save</button></div>';
   return h;
 };
+/* v2.29 (COOK-1, Pete 27 Dec): Follow recipe is now one step at a time in large text, with the ingredients that step uses, a timer started from any time in the step (read from the step text, e.g. "8 minutes"), and the screen kept awake. "All steps" shows the earlier list with ticks. Nothing new is stored: step ticks stay in the open sheet only. */
+var DUR_RE = /(\d+(?:\.\d+)?)(?:\s*(?:-|\u2013|to)\s*(\d+(?:\.\d+)?))?\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/gi;
+function stepDurations(text) {   /* [{sec, label}] one per time found; a range ("8-10 minutes") uses the longer end */
+  var out = [], m; DUR_RE.lastIndex = 0;
+  while ((m = DUR_RE.exec(String(text || '')))) {
+    var n = parseFloat(m[2] || m[1]), u = m[3].toLowerCase().charAt(0), sec = Math.round(n * (u === 'h' ? 3600 : u === 'm' ? 60 : 1));
+    if (sec > 0 && sec <= 86400) out.push({ sec: sec, label: m[0].replace(/\s+/g, ' ') });
+  }
+  return out;
+}
+function stepIngredients(r, text) {   /* the recipe's ingredients named in this step */
+  var low = String(text || '').toLowerCase();
+  return (r.ingredients || []).filter(function (g) {
+    var nm = String(g.name || '').toLowerCase().replace(/\(.*?\)/g, '').trim(); if (!nm) return false;
+    if (low.indexOf(nm) >= 0) return true;
+    var w = nm.split(/\s+/).pop().replace(/s$/, ''); return w.length > 3 && low.indexOf(w) >= 0;
+  });
+}
+function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (x < 10 ? '0' : '') + x; }
 NEWSHEET.follow = function (s) {
   var r = get(s.id); if (!r) return sheetHead('Recipe', '');
   var ins = r.instructions || [], done = s.done || {}, n = ins.filter(function (x, k) { return done[k]; }).length;
+  if (s.step == null) { s.step = 0; for (var q = 0; q < ins.length; q++) if (!done[q]) { s.step = q; break; } }
   var h = sheetHead(esc(r.name), 'Follow recipe · ' + n + ' of ' + ins.length + ' steps');
-  h += '<details class="fold"><summary>Ingredients</summary>' + (r.ingredients || []).map(function (g) { return '<div class="row" style="min-height:32px"><span>' + esc(g.name) + '</span><b>' + esc(g.qty ? fmtQty(g.qty, g.unit) : (g.unit || '')) + '</b></div>'; }).join('') + '</details>';
-  ins.forEach(function (x, k) { h += '<div class="row" style="align-items:flex-start;padding:12px 0"><button class="tick' + (done[k] ? ' on' : '') + '" role="checkbox" aria-checked="' + (!!done[k]) + '" aria-label="Step ' + (k + 1) + '" data-act="followTick" data-v="' + k + '" style="width:32px;height:32px;margin-top:2px">' + (done[k] ? TICK_SVG : '') + '</button><span class="grow ' + (done[k] ? 'strike' : '') + '" style="font-size:17px;line-height:1.5"><b class="mut small">' + (k + 1) + '.</b> ' + esc(x) + '</span></div>'; });
+  var ingH = '<details class="fold"><summary>Ingredients</summary>' + (r.ingredients || []).map(function (g) { return '<div class="row" style="min-height:32px"><span>' + esc(g.name) + '</span><b>' + esc(g.qty ? fmtQty(g.qty, g.unit) : (g.unit || '')) + '</b></div>'; }).join('') + '</details>';
+  if (s.all || !ins.length) {   /* the earlier list view */
+    h += ingH;
+    if (ins.length) h += '<p style="margin:6px 0"><button class="btn alt sm" data-act="followAll">Step view</button></p>';
+    ins.forEach(function (x, k) { h += '<div class="row" style="align-items:flex-start;padding:12px 0"><button class="tick' + (done[k] ? ' on' : '') + '" role="checkbox" aria-checked="' + (!!done[k]) + '" aria-label="Step ' + (k + 1) + '" data-act="followTick" data-v="' + k + '" style="width:32px;height:32px;margin-top:2px">' + (done[k] ? TICK_SVG : '') + '</button><span class="grow ' + (done[k] ? 'strike' : '') + '" style="font-size:17px;line-height:1.5"><b class="mut small">' + (k + 1) + '.</b> ' + esc(x) + '</span></div>'; });
+    return h;
+  }
+  if (s.step >= ins.length) {   /* finished */
+    return h + '<div class="cookcard" style="text-align:center"><p class="cook-k">All ' + ins.length + ' steps done</p><div class="cook-t">Enjoy.</div></div>' +
+      '<div class="btns" style="margin-top:12px;justify-content:center"><button class="btn alt" data-act="followBack">Back</button><button class="btn" data-act="closeSheet">Close</button></div>';
+  }
+  var k = s.step, txt = String(ins[k] || ''), durs = stepDurations(txt), chips = stepIngredients(r, txt);
+  var shown = esc(txt).replace(DUR_RE, function (m) { return '<mark class="cook-dur">' + m + '</mark>'; });
+  h += '<div class="cookcard"><p class="cook-k">Step ' + (k + 1) + ' of ' + ins.length + '</p><div class="cook-t">' + shown + '</div>';
+  if (chips.length) h += '<div class="cook-chips">' + chips.map(function (g) { return '<span class="chip">' + esc(g.name) + (g.qty ? ' · ' + esc(fmtQty(g.qty, g.unit)) : '') + '</span>'; }).join('') + '</div>';
+  if (durs.length) h += '<div class="btns" style="margin-top:12px">' + durs.map(function (d) { return '<button class="btn" data-act="cookTimer" data-v="' + d.sec + '" data-label="' + esc(d.label) + '">Start ' + fmtClock(d.sec) + ' timer</button>'; }).join('') + '</div>';
+  h += '</div><div class="cook-nav"><button class="btn alt" data-act="followBack"' + (k ? '' : ' disabled') + '>Back</button><span class="mut small">' + (k + 1) + ' / ' + ins.length + '</span><button class="btn" data-act="followNext">' + (k + 1 >= ins.length ? 'Done' : 'Next') + '</button></div>';
+  h += '<p style="margin:14px 0 0;text-align:center"><button class="btn alt sm" data-act="followAll">All steps</button></p>' + ingH;
   return h;
 };
 NEWSHEET.meal = function (s) {
@@ -2028,7 +2080,48 @@ ACT.recipeSave = function (e, v, el) {
   if (np.length) r.prep = np; else delete r.prep;
   put(r); openSheet({ type: 'recipe', id: r.id }); render({ keepSheet: true }); toast('Saved');
 };
-ACT.followOpen = function (e, v, el) { openSheet({ type: 'follow', id: el.getAttribute('data-id'), done: {} }); };
+ACT.followOpen = function (e, v, el) { openSheet({ type: 'follow', id: el.getAttribute('data-id'), done: {} }); keepAwake(true); };
+function followTop() { var pn = document.getElementById('sheetPanel'); if (pn) pn.scrollTop = 0; }
+ACT.followNext = function () { var s = ui.sheet; if (!s || s.type !== 'follow') return; s.done[s.step] = true; s.step++; renderSheet(); followTop(); };
+ACT.followBack = function () { var s = ui.sheet; if (!s || s.type !== 'follow') return; if (s.step > 0) s.step--; renderSheet(); followTop(); };
+ACT.followAll = function () { var s = ui.sheet; if (!s || s.type !== 'follow') return; s.all = !s.all; renderSheet(); followTop(); };
+/* v2.29 cook timers: kept in the page (not synced), saved on this device so a reload keeps them running; a pinned bar shows them on every screen */
+var COOK = { timers: [], iv: 0, ctx: null, lock: null };
+try { COOK.timers = (JSON.parse(localStorage.getItem('larder_timers') || '[]') || []).filter(function (t) { return t && t.end; }); } catch (e) {}
+function cookSave() { try { localStorage.setItem('larder_timers', JSON.stringify(COOK.timers)); } catch (e) {} }
+function cookBeep() {
+  try { var c = COOK.ctx; if (c) { for (var i = 0; i < 3; i++) { var o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.value = 0.15; o.start(c.currentTime + i * 0.35); o.stop(c.currentTime + i * 0.35 + 0.2); } } } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
+}
+function cookRender() {
+  var el = document.getElementById('cookTimers');
+  if (!el) { el = document.createElement('div'); el.id = 'cookTimers'; el.setAttribute('aria-live', 'polite'); document.body.appendChild(el); }
+  var now = Date.now(), fired = false;
+  COOK.timers.forEach(function (t) { if (!t.done && t.end <= now) { t.done = true; fired = true; toast('Timer done: ' + t.label); } });
+  if (fired) { cookBeep(); cookSave(); }
+  el.innerHTML = COOK.timers.map(function (t, i) {
+    var left = Math.ceil((t.end - now) / 1000);
+    return '<div class="ctimer' + (t.done ? ' done' : '') + '"><b>' + (t.done ? 'Done' : fmtClock(left)) + '</b><span>' + esc(t.label) + '</span><button class="btn alt sm" data-act="cookDismiss" data-v="' + i + '" aria-label="Dismiss timer">' + (t.done ? 'OK' : 'Cancel') + '</button></div>';
+  }).join('');
+  el.style.display = COOK.timers.length ? 'flex' : 'none';
+  if (!COOK.timers.some(function (t) { return !t.done; }) && COOK.iv) { clearInterval(COOK.iv); COOK.iv = 0; }
+}
+function cookTick() { if (!COOK.iv && COOK.timers.some(function (t) { return !t.done; })) COOK.iv = setInterval(cookRender, 1000); cookRender(); }
+ACT.cookTimer = function (e, v, el) {
+  try { if (!COOK.ctx && (window.AudioContext || window.webkitAudioContext)) COOK.ctx = new (window.AudioContext || window.webkitAudioContext)(); if (COOK.ctx && COOK.ctx.resume) COOK.ctx.resume(); } catch (x) {}
+  var r = ui.sheet && ui.sheet.type === 'follow' && get(ui.sheet.id);
+  COOK.timers.push({ end: Date.now() + (parseInt(v, 10) || 0) * 1000, label: (r ? r.name + ': ' : '') + (el.getAttribute('data-label') || '') });
+  cookSave(); cookTick(); toast('Timer started');
+};
+ACT.cookDismiss = function (e, v) { COOK.timers.splice(parseInt(v, 10), 1); cookSave(); cookRender(); };
+function keepAwake(on) {   /* screen stays awake while a recipe is being followed */
+  try {
+    if (on) { if (navigator.wakeLock && !COOK.lock) navigator.wakeLock.request('screen').then(function (l) { COOK.lock = l; l.addEventListener('release', function () { COOK.lock = null; }); }).catch(function () {}); }
+    else if (COOK.lock) { COOK.lock.release(); COOK.lock = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && ui.sheet && ui.sheet.type === 'follow') keepAwake(true); cookTick(); });
+cookTick();
 ACT.followTick = function (e, v) { var d = ui.sheet.done; d[v] = !d[v]; var y = document.getElementById('sheetPanel').scrollTop; renderSheet(); document.getElementById('sheetPanel').scrollTop = y; };
 ACT.openSettings = function () { openSheet({ type: 'settings' }); setTimeout(function () { var e = document.getElementById('locsHead'); if (e && e.scrollIntoView) e.scrollIntoView(); }, 30); };
 ACT.saveSettings = function () {
