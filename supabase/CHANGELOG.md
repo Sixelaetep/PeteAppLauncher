@@ -21,6 +21,7 @@
 | 26 Dec 2026 | (no SQL; Edge Function source in `supabase/functions/pal-curve-ingest/`) | `pal-curve-ingest` extended (v1.1, new `nwide.ts`): Nationwide bills-account alerts are matched to due bills and saved as `billsmatch_*` records, never as transactions; reads `billsrecur_`, `billstx_`, `billsoverride_`, `billsalias_`, `billsignore_`. Optional secret `NWIDE_BILLS_ACCOUNT` (default 9500) | On Budget v3.152 | RUN by Claude through the connector 26 Dec 2026 (function version 7; files read back) |
 | 26 Dec 2026 | (no SQL; Edge Function `pal-fpl-proxy`, source not in repo) | `pal-fpl-proxy` v1.9: key check tightened (constant-time compare, refuses when its key secret is unset). No app change. | all FPL-backed apps | deployed via connector 26 Dec 2026, Pete's go; check Fantasy loads |
 | 26 Dec 2026 | (no SQL) | Edge Function `pal-book-ingest` deleted in the dashboard (unused; Reading v3.129 price paid and review box still work by hand). Source folder kept in repo. | none | done by Pete 26 Dec 2026 |
+| 27 Dec 2026 | 028-gigs-import-petecal-bookings.sql (rollback 029) | DATA ONLY, no schema change: six upcoming ticketed events copied from `events` into `pal_music` as `mygig_mg_<id>` rows (Raghu Dixit, Rob Auton, Spencer Jones, The Curious Incident, Chicago, Operation Mincemeat). PeteCal rows untouched. | Gigs v1.00 | RUN 27 Dec 2026 via connector (Pete said go on the split plan); read back: 6 rows |
 
 Earlier history (before this file) is in `PeteAppsChangeLog.md` under the Supabase and PalSync entries.
 
