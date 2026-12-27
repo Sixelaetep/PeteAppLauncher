@@ -1778,7 +1778,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.20.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
+  api.VERSION = '1.21.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
@@ -1855,7 +1855,7 @@ window.PalShared = (function () {
 
 /* ===== PalRail 1.0.0 (RAIL-1, 27 Dec 2026): the desktop left panel can collapse, and Settings and Sync sit at the foot of it, in every app.
    Desktop only (1100px and up). An app calls PalRail.init({app:'gym', bottom:['#syncChip','#tab-settings']}) once the page has loaded.
-   What it does: sets --pal-rail (232px open, 76px collapsed) on <html> for the app's own CSS to use, adds a round chevron button on the panel's edge,
+   What it does: sets --pal-rail (232px open, 76px collapsed) on <html> for the app's own CSS to use, adds a "P" (Pete Apps) button at the top of the panel that collapses and opens it,
    remembers the choice per app (pal_rail_<app>; first visit starts collapsed below 1200px, so an iPad mini held sideways has room), and moves the listed
    elements (ids and handlers untouched) into a bottom bar of the panel, putting them back below 1100px. A collapsed panel shows icons only: text inside
    the bottom bar is hidden by font-size:0, so give an item an icon or a dot. It changes no data, storage or sync. ===== */
@@ -1863,8 +1863,8 @@ window.PalShared = (function () {
   'use strict';
   var css = ':root{--pal-rail:232px}html.pal-rail-min{--pal-rail:76px}.pal-rail-toggle,.pal-rail-bottom{display:none}' +
     '@media (min-width:1100px){' +
-    '.pal-rail-toggle{display:flex;position:fixed;z-index:700;top:26px;left:calc(var(--pal-rail) - 14px);width:28px;height:28px;padding:0;border-radius:50%;border:1px solid var(--border,#d0d4da);background:var(--surface,var(--panel,#fff));color:var(--ink,var(--text,#16181d));box-shadow:0 1px 3px rgba(0,0,0,.18);align-items:center;justify-content:center;cursor:pointer;font:600 14px/1 system-ui,sans-serif}' +
-    '.pal-rail-toggle svg{width:14px;height:14px;transition:transform .15s}html.pal-rail-min .pal-rail-toggle svg{transform:rotate(180deg)}' +
+    '.pal-rail-toggle{display:flex;position:fixed;z-index:700;top:20px;left:calc(var(--pal-rail) - 46px);width:30px;height:30px;padding:0;border-radius:9px;border:0;background:var(--ink,var(--text,#16181d));color:var(--bg,#fff);box-shadow:0 1px 3px rgba(0,0,0,.25);align-items:center;justify-content:center;cursor:pointer;font:700 16px/1 system-ui,sans-serif;letter-spacing:0}' +
+    'html.pal-rail-min .pal-rail-toggle{left:23px}' +
     '.pal-rail-bottom{display:flex;position:fixed;z-index:650;left:0;bottom:0;width:var(--pal-rail);box-sizing:border-box;padding:12px 14px 16px;flex-direction:column;gap:6px;align-items:stretch;background:var(--rail-bg,var(--bg,transparent))}' +
     '.pal-rail-bottom:empty,html.embedded .pal-rail-toggle,html.is-embedded .pal-rail-toggle,html.embedded .pal-rail-bottom,html.is-embedded .pal-rail-bottom{display:none!important}' +
     '.pal-rail-bottom>*{position:static!important;width:auto!important;margin:0!important;transform:none!important}' +
@@ -1880,7 +1880,7 @@ window.PalShared = (function () {
       var s0 = saved(); apply(s0 ? s0 === 'min' : window.innerWidth < 1200);
       ready(function () {
         var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'pal-rail-toggle'; btn.setAttribute('aria-label', 'Collapse or open the left panel');
-        btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>';
+        btn.textContent = 'P'; btn.title = 'Collapse or open the left panel';
         btn.onclick = function () { var min = !root.classList.contains('pal-rail-min'); apply(min); try { localStorage.setItem(KEY, min ? 'min' : 'open'); } catch (e) {} };
         document.body.appendChild(btn);
         var bar = document.createElement('div'); bar.className = 'pal-rail-bottom'; document.body.appendChild(bar);
