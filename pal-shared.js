@@ -1778,7 +1778,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.23.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
+  api.VERSION = '1.24.0';   // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.13', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
   api.localISO = localISO; api.safeSet = safeSet; api.writeFailure = writeFailure;
@@ -1861,8 +1861,24 @@ window.PalShared = (function () {
    the bottom bar is hidden by font-size:0, so give an item an icon or a dot. It changes no data, storage or sync. ===== */
 (function () {
   'use strict';
-  var css = ':root{--pal-rail:232px}html.pal-rail-min{--pal-rail:76px}.pal-rail-toggle,.pal-rail-bottom{display:none}' +
+  var ICONS = {
+    budget: ['#0F9D76', '<circle cx="12" cy="12" r="9"/><path d="M15 8.2A3 3 0 0 0 9 9.2V17M7 17h10M7 12.5h6.5"/>'],
+    larder: ['#D9622B', '<path d="M7 3h10v3H7z"/><path d="M6 6h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/><path d="M9 11h6M9 15h4"/>'],
+    gym: ['#5E9B14', '<path d="M6.5 7v10M17.5 7v10M3.5 10v4M20.5 10v4M6.5 12h11"/>'],
+    fantasy: ['#1F9D55', '<circle cx="12" cy="12" r="9"/><path d="M12 8.2l3.4 2.5-1.3 4h-4.2l-1.3-4z"/><path d="M12 3v5.2M15.4 10.7l4.8-1.6M14.1 14.7l3 4M9.9 14.7l-3 4M8.6 10.7l-4.8-1.6"/>'],
+    reading: ['#8B4FD6', '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M8 7h8"/>'],
+    screen: ['#D6336C', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>'],
+    live: ['#E0444C', '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 8v8" stroke-dasharray="2 2"/>'],
+    fortnight: ['#2F6FD0', '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 13h18"/>'],
+    claims: ['#2F6FD0', '<path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21z"/><path d="M9 8h6M9 12h6"/>']
+  };
+  function tileHtml(key) {
+    var i = ICONS[key]; if (!i) return '';
+    return '<span class="pal-tile" style="background:' + i[0] + '"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + i[1] + '</svg></span>';
+  }
+  var css = ':root{--pal-rail:232px}.pal-tile{display:none}html.pal-rail-min{--pal-rail:76px}.pal-rail-toggle,.pal-rail-bottom{display:none}' +
     '@media (min-width:1100px){' +
+    'html:not(.embedded):not(.is-embedded) .pal-tile{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:11px;color:#fff;flex:none;margin-right:10px;font-size:19px;line-height:1}.pal-tile svg{width:20px;height:20px;display:block}html.pal-rail-min .pal-tile{margin-right:0}' +
     '.pal-rail-toggle{display:flex;position:fixed;z-index:700;top:20px;left:calc(var(--pal-rail) - 46px);width:30px;height:30px;padding:0;border-radius:9px;border:0;background:var(--ink,var(--text,#16181d));color:var(--bg,#fff);box-shadow:0 1px 3px rgba(0,0,0,.25);align-items:center;justify-content:center;cursor:pointer;font:700 16px/1 system-ui,sans-serif;letter-spacing:0}' +
     'html.pal-rail-min .pal-rail-toggle{left:23px}' +
     '.pal-rail-bottom{display:flex;position:fixed;z-index:650;left:0;bottom:0;width:var(--pal-rail);box-sizing:border-box;padding:12px 14px 16px;flex-direction:column;gap:6px;align-items:stretch;background:var(--rail-bg,var(--bg,transparent))}' +
@@ -1884,6 +1900,10 @@ window.PalShared = (function () {
         btn.textContent = 'P'; btn.title = 'Collapse or open the left panel';
         btn.onclick = function () { var min = !root.classList.contains('pal-rail-min'); apply(min); try { localStorage.setItem(KEY, min ? 'min' : 'open'); } catch (e) {} };
         var lg = o.logo ? document.querySelector(o.logo) : null;
+        if (lg && o.tile && ICONS[o.tile]) {
+          var tw = document.createElement('span'); tw.innerHTML = tileHtml(o.tile); lg.insertBefore(tw.firstChild, lg.firstChild);
+          if (o.mark) { var mk = document.createElement('style'); mk.textContent = '@media (min-width:1100px){html:not(.embedded):not(.is-embedded) ' + o.mark + '{display:none!important}}'; document.head.appendChild(mk); }
+        }
         if (lg) { lg.style.cursor = 'pointer'; lg.setAttribute('role', 'button'); lg.setAttribute('tabindex', '0'); lg.title = 'Collapse or open the left panel'; lg.addEventListener('click', btn.onclick); lg.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); btn.onclick(); } }); }
         else if (!o.noButton) document.body.appendChild(btn);
         toggleFn = btn.onclick;
@@ -1901,5 +1921,5 @@ window.PalShared = (function () {
       });
     } catch (e) {}
   }
-  window.PalRail = { VERSION: '1.1.0', init: init, toggle: function () { if (toggleFn) toggleFn(); } };
+  window.PalRail = { VERSION: '1.2.0', init: init, tileHtml: tileHtml, toggle: function () { if (toggleFn) toggleFn(); } };
 })();
