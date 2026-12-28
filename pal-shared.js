@@ -1780,7 +1780,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.26.0';   // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
+  api.VERSION = '1.27.0';   // 1.27.0 (PETECAL-1, 28 Dec 2026): PalRail icon tile 'petecal' added (display only). // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
    // (older)    // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.14', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
@@ -1871,6 +1871,7 @@ window.PalShared = (function () {
     fantasy: ['#1F9D55', '<circle cx="12" cy="12" r="9"/><path d="M12 8.2l3.4 2.5-1.3 4h-4.2l-1.3-4z"/><path d="M12 3v5.2M15.4 10.7l4.8-1.6M14.1 14.7l3 4M9.9 14.7l-3 4M8.6 10.7l-4.8-1.6"/>'],
     reading: ['#8B4FD6', '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M8 7h8"/>'],
     screen: ['#D6336C', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>'],
+    petecal: ['#5B5BD6', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
     live: ['#E0444C', '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 8v8" stroke-dasharray="2 2"/>'],
     fortnight: ['#2F6FD0', '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 13h18"/>'],
     claims: ['#2F6FD0', '<path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21z"/><path d="M9 8h6M9 12h6"/>']
