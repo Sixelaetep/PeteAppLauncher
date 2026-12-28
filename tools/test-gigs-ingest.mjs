@@ -10,7 +10,7 @@ await t('date only', () => assert.deepEqual(londonParts('2027-03-12'), { date: '
 await t('rubbish date', () => assert.equal(londonParts('12 March'), null));
 await t('location with postcode', () => assert.deepEqual(splitLocation('Òran Mór\n731-735 Great Western Rd, Glasgow G12 8QX, Scotland'), { venue: 'Òran Mór', city: 'Glasgow' }));
 await t('location just a venue', () => assert.deepEqual(splitLocation('Barrowland Ballroom'), { venue: 'Barrowland Ballroom', city: '' }));
-await t('types', () => { assert.equal(guessType('Spencer Jones comedy night').gigType, 'comedy'); assert.equal(guessType('Chicago the musical').gigType, 'theatre'); assert.equal(guessType('Raghu Dixit live').gigType, 'music'); assert.equal(guessType('Dinner').gigType, 'other'); });
+await t('types', () => { assert.equal(guessType('Spencer Jones comedy night').gigType, 'comedy'); assert.equal(guessType('Chicago the musical').gigType, 'theatre'); assert.equal(guessType('Raghu Dixit live').gigType, 'music'); assert.equal(guessType('Dinner').gigType, 'other'); for (const x of ['Dune 3 at Odeon', 'Film night Everyman', 'Cinema: Avatar', 'Vue Silverburn', 'Cineworld Renfrew Street', 'GFT screening', 'Imax']) assert.equal(guessType(x).gigType, 'cinema', x); assert.equal(guessType('Chicago the musical at Cineworld').gigType, 'cinema'); assert.equal(guessType('Chicago the musical').gigType, 'theatre'); assert.equal(guessType('Spencer Jones').gigType, 'other'); });
 await t('full event', () => {
   const p = parseEvent({ title: '🎟 Spencer Jones', start: '2027-03-12T19:30:00+00:00', location: 'Oran Mor\nGlasgow G12 8QX', notes: '4 tickets £48.40 https://tickets.example.com/x?id=1', allDay: 'false' });
   assert.equal(p.status, 'ok'); const b = p.booking;
