@@ -7,7 +7,7 @@
    Needs from the host (window.FTT_HOST): token(), userId(), addGig(concert) -> {gigId, existing}, gigsFor(conIds) -> {conId: gigId}, openGig(gigId), showModal(html) -> the modal's element, closeModal(), modalEl(), modalOpen(), toast(msg), navigate('following'|'coming'|'list'), hasTitle(type, tmdb), addSpecial({tmdb, type}) -> Promise. */
 (function () {
   'use strict';
-  var VERSION = '4.9', TBL = 'pal_music', UI_KEY = 'gigs_ui', STALE_PULL_MS = 120000, REL_STALE_MS = 6 * 3600 * 1000;
+  var VERSION = '4.10', TBL = 'pal_music', UI_KEY = 'gigs_ui', STALE_PULL_MS = 120000, REL_STALE_MS = 6 * 3600 * 1000;
   var H = function () { return window.FTT_HOST || window.GAT_HOST || {}; };
   function lg(api, ok, msg) { try { if (H().log) H().log(api, ok, msg); } catch (e) {} }   // v3.0: one line in the Status run log
 
@@ -448,7 +448,7 @@
   function gigLink(id) { if (String(id).indexOf('mg_') === 0) return 'mine'; var r = state.cst.find(function (x) { return x && x.id === id && !x._deleted; }); if (r && (r.booked === true || r.gig)) return String(r.gig || 'booked'); return ''; }
   // v4.0: your own booked events (imported from PeteCal, or added later). pal_music rows mygig_<id>.
   function liveMine(t) { return (state.bk || []).filter(function (m) { return m && m.id && !m._deleted && /^\d{4}-\d{2}-\d{2}$/.test(String(m.date || '')) && String(m.date) >= t; }); }
-  function mineCon(m) { return { id: m.id, artistId: '', artist: m.name, name: m.name, date: m.date, time: m.time || '', venue: m.venue || '', city: m.city || '', url: /^https:\/\//.test(String(m.ticketUrl || '')) ? m.ticketUrl : '', src: 'mine', from: m.src || '', status: '', kind: /^(comedy|music|cinema|theatre)$/.test(m.kind) ? m.kind : /^(cinema|theatre)$/.test(m.gigType) ? m.gigType : 'other', gt: m.gigType || '', price: m.ticketPrice || '', tnote: m.ticketNote || '', notes: m.notes || '' }; }
+  function mineCon(m) { return { gcalId: m.gcalId || '', id: m.id, artistId: '', artist: m.name, name: m.name, date: m.date, time: m.time || '', venue: m.venue || '', city: m.city || '', url: /^https:\/\//.test(String(m.ticketUrl || '')) ? m.ticketUrl : '', src: 'mine', from: m.src || '', status: '', kind: /^(comedy|music|cinema|theatre)$/.test(m.kind) ? m.kind : /^(cinema|theatre)$/.test(m.gigType) ? m.gigType : 'other', gt: m.gigType || '', price: m.ticketPrice || '', tnote: m.ticketNote || '', notes: m.notes || '' }; }
   function actKind(c) { if (c && c.src === 'mine') return c.kind; return isCom(byId(c && c.artistId)) ? 'comedy' : 'music'; }
   var AK_LABEL = { music: 'Music', comedy: 'Comedy', cinema: 'Cinema', theatre: 'Theatre', other: 'Event' }, AK_ICON = { music: '🎸', comedy: '🎤', cinema: '🎬', theatre: '🎭', other: '🎫' };
   // v4.0: a date counts as New for 14 days after this device first saw it (a date first seen on the very first open is not New).
@@ -498,7 +498,7 @@
   }
   function act(kind, id) {
     var c = state.concerts.find(function (x) { return x.id === id; });
-    if (!c && kind === 'tickets') c = (itemById(id) || {}).c;
+    if (!c && (kind === 'tickets' || kind === 'addcal')) c = (itemById(id) || {}).c;
     if (kind === 'interested') { var on = !(cstMap()[id] || {}).interested; setCst(id, { interested: on, ni: false }); if (on) say('Marked interested'); }
     else if (kind === 'notint') { setCst(id, { ni: true, nt: false, interested: false, alert: false, aid: c ? String(c.artistId) : undefined }); undoToast('Hidden', function () { setCst(id, { ni: false }); }); if (c) askStopTour(byId(c.artistId)); }
     else if (kind === 'notickets') { setCst(id, { nt: true, ni: false, interested: false, alert: false, aid: c ? String(c.artistId) : undefined }); undoToast('Hidden: can’t get tickets', function () { setCst(id, { nt: false }); }); }
@@ -508,6 +508,7 @@
     else if (kind === 'restore') setCst(id, { ni: false, nt: false });
     else if (kind === 'alert') { var al = !(cstMap()[id] || {}).alert; setCst(id, { alert: al }); say(al ? 'You will be alerted when tickets go on sale' : 'Alert removed'); }
     else if (kind === 'tickets' && c && /^https:\/\//.test(c.url || '')) window.open(c.url, '_blank', 'noopener');
+    else if (kind === 'addcal' && c) { try { var gk = actKind(c); window.parent.postMessage({ type: 'PAL_ADDCAL', gig: { linkId: c.src === 'mine' ? String(c.id) : '', title: String(c.artist || c.name || ''), date: String(c.date || ''), time: String(c.time || ''), place: [c.venue, c.city].filter(Boolean).join(', '), kind: gk } }, window.location.origin); say('Opening PeteCal'); } catch (e) { say('Could not open PeteCal'); } }
     else if (kind === 'bought' && c) { setCst(id, { interested: true, ni: false, nt: false, booked: true, aid: String(c.artistId) }); say('Tickets booked: marked in this app'); }
     else if (kind === 'unbook') { setCst(id, { booked: false, gig: '' }); undoToast('Booked mark removed', function () { setCst(id, { booked: true }); }); }
     else if (kind === 'rinterested') { var rid = id, rs = rstMap(); setRst(rid, { interested: !(rs[rid] || {}).interested, ni: false }); }
@@ -606,10 +607,11 @@
   function conActs(it) {
     var c = it.c, link = gigLink(c.id), pend = salePending(c);
     if (it.hidden) return '<button class="btn" data-m="restore:' + E(c.id) + '">Show again</button>';
-    if (it.mine) return (c.url ? '<button class="btn pri" data-m="tickets:' + E(c.id) + '">Tickets</button>' : '') + '<button class="btn" data-m="notint:' + E(c.id) + '">Hide</button>';
+    var calBtn = c.gcalId ? '<button class="btn on" disabled>In calendar ✓</button>' : '<button class="btn" data-m="addcal:' + E(c.id) + '">Add to calendar</button>';
+    if (it.mine) return (c.url ? '<button class="btn pri" data-m="tickets:' + E(c.id) + '">Tickets</button>' : '') + calBtn + '<button class="btn" data-m="notint:' + E(c.id) + '">Hide</button>';
     return (c.url ? '<button class="btn pri" data-m="tickets:' + E(c.id) + '">Tickets</button>' : '') +
       (link ? '' : '<button class="btn' + (it.interested ? ' on' : '') + '" data-m="interested:' + E(c.id) + '" aria-pressed="' + (it.interested ? 'true' : 'false') + '">' + (it.interested ? 'Interested ✓' : 'Interested') + '</button>') +
-      (link ? '<button class="btn on" data-m="unbook:' + E(c.id) + '" aria-pressed="true">Booked ✓</button>' : '<button class="btn" data-m="bought:' + E(c.id) + '">Tickets booked</button>') +
+      (link ? '<button class="btn on" data-m="unbook:' + E(c.id) + '" aria-pressed="true">Booked ✓</button>' + calBtn : '<button class="btn" data-m="bought:' + E(c.id) + '">Tickets booked</button>') +
       (pend ? '<button class="btn' + (it.alert ? ' on' : '') + '" data-m="alert:' + E(c.id) + '" aria-pressed="' + (it.alert ? 'true' : 'false') + '">' + (it.alert ? 'Alert on' : 'Alert me') + '</button>' : '') +
       '<button class="btn" data-m="notint:' + E(c.id) + '">Not interested</button>' +
       '</div><div class="acts sub"><button class="btn" data-m="notickets:' + E(c.id) + '">Can’t get tickets</button><button class="btn" data-m="stoptour:' + E(c.id) + '">Stop tour dates</button><button class="btn" data-m="unfollow:' + E(c.id) + '">Unfollow artist</button>';
