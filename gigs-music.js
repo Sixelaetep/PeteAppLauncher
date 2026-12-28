@@ -7,7 +7,7 @@
    Needs from the host (window.FTT_HOST): token(), userId(), addGig(concert) -> {gigId, existing}, gigsFor(conIds) -> {conId: gigId}, openGig(gigId), showModal(html) -> the modal's element, closeModal(), modalEl(), modalOpen(), toast(msg), navigate('following'|'coming'|'list'), hasTitle(type, tmdb), addSpecial({tmdb, type}) -> Promise. */
 (function () {
   'use strict';
-  var VERSION = '4.10', TBL = 'pal_music', UI_KEY = 'gigs_ui', STALE_PULL_MS = 120000, REL_STALE_MS = 6 * 3600 * 1000;
+  var VERSION = '4.11', TBL = 'pal_music', UI_KEY = 'gigs_ui', STALE_PULL_MS = 120000, REL_STALE_MS = 6 * 3600 * 1000;
   var H = function () { return window.FTT_HOST || window.GAT_HOST || {}; };
   function lg(api, ok, msg) { try { if (H().log) H().log(api, ok, msg); } catch (e) {} }   // v3.0: one line in the Status run log
 
@@ -1114,7 +1114,7 @@
   }
   function minePane(it) {
     var c = it.c, id = E(c.id), tm = c.tm, typ = c.gt ? c.gt.charAt(0).toUpperCase() + c.gt.slice(1) : '';
-    var acts = it.hidden ? pBtn('restore:' + id, 'Show again') : (c.url ? pBtn('tickets:' + id, 'Tickets', { pri: true }) : '') + pBtn('editbk:' + id, 'Edit') + (tm ? pBtn('unmerge:' + id, 'Unmerge') : pBtn('mergebk:' + id, 'Merge with tour date')) + pBtn('delbk:' + id, 'Delete');
+    var acts = it.hidden ? pBtn('restore:' + id, 'Show again') : (c.url ? pBtn('tickets:' + id, 'Tickets', { pri: true }) : '') + pBtn('editbk:' + id, 'Edit') + (c.gcalId ? pBtn('incal:' + id, 'In calendar ✓', { dis: true }) : pBtn('addcal:' + id, 'Add to calendar')) + (tm ? pBtn('unmerge:' + id, 'Unmerge') : pBtn('mergebk:' + id, 'Merge with tour date')) + pBtn('delbk:' + id, 'Delete');
     return poster('YOUR BOOKING', daysPill(c.date), c.date, c.name, [c.venue, c.city].filter(Boolean).join(', '), ['Tickets booked ✓', typ, tm ? 'Also listed by Ticketmaster' : ''].filter(Boolean), window.GIGS_APP ? 'ak-' + actKind(c) : '') +
       '<div class="pane-actions" style="margin-bottom:12px">' + acts + '</div>' +
       '<div class="pane-card">' + pRow('Date', E(fmtDate(c.date))) + pRow('Time', E(c.time || '')) + pRow('Venue', E(c.venue)) + pRow('City', E(c.city)) + pRow('Type', E(typ)) + pRow('Price', c.price && Number(c.price) > 0 ? '£' + E(c.price) : '') + pRow('Note', E(c.tnote || c.notes || '')) +
@@ -1125,7 +1125,7 @@
     var c = it.c, id = E(c.id), link = gigLink(c.id), pend = salePending(c), a = byId(c.artistId), off = /^(postponed|rescheduled|offsale)$/.test(String(c.status || ''));
     var chips = [it.support ? 'Support for ' + it.headliner : '', link ? 'Tickets booked ✓' : it.interested ? 'Interested' : '', pend ? 'On sale ' + saleText(c) : '', srcName(c)].filter(Boolean);
     var acts = it.hidden ? pBtn('restore:' + id, 'Show again') : (c.url ? pBtn('tickets:' + id, 'Tickets', { pri: true }) : '') + (link ? '' : pBtn('interested:' + id, it.interested ? 'Interested ✓' : 'Interested', { on: it.interested })) +
-      (link ? pBtn('unbook:' + id, 'Booked ✓', { on: true }) : pBtn('bought:' + id, 'Tickets booked')) + (pend ? pBtn('alert:' + id, it.alert ? 'Alert on' : 'Alert me', { on: it.alert }) : '') + pBtn('notint:' + id, 'Not interested') + (!it.hidden && liveMine(today()).length ? pBtn('mergecon:' + id, 'Merge with my booking') : '');
+      (link ? pBtn('unbook:' + id, 'Booked ✓', { on: true }) + pBtn('addcal:' + id, 'Add to calendar') : pBtn('bought:' + id, 'Tickets booked')) + (pend ? pBtn('alert:' + id, it.alert ? 'Alert on' : 'Alert me', { on: it.alert }) : '') + pBtn('notint:' + id, 'Not interested') + (!it.hidden && liveMine(today()).length ? pBtn('mergecon:' + id, 'Merge with my booking') : '');
     return poster('TOUR DATE', daysPill(c.date), c.date, c.artist, [c.venue, c.city].filter(Boolean).join(', '), chips, window.GIGS_APP ? 'ak-' + actKind(c) : '') +
       '<div class="pane-actions" style="margin-bottom:12px">' + acts + '</div>' +
       '<div class="pane-card">' + (window.GIGS_APP ? pRow('You logged', it.hidden ? 'Not interested' : link ? 'Tickets booked ✓' : it.interested ? 'Interested' : 'Nothing yet') + pRow('Note', E(c.tnote || c.notes || '')) : '') + pRow('Date', E(fmtDate(c.date))) + pRow('Time', E(c.time || '')) + pRow('Venue', E(c.venue)) + pRow('City', E(c.city)) + pRow('Tickets on sale', pend ? E(saleText(c)) : '') + pRow('Status', off ? E(c.status) : '') +
