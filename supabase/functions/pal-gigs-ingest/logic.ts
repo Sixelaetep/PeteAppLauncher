@@ -54,7 +54,8 @@ export function parseEvent(raw: Record<string, unknown>): Parsed {
   const title0 = str(raw.title ?? raw.name).trim();
   if (!title0) return { status: 'unrecognised', reason: 'no title' };
   if (!title0.includes(MARKER)) return { status: 'ignored', reason: 'no ticket marker in the title' };
-  const name = title0.split(MARKER).join(' ').replace(/\s+/g, ' ').replace(/^[\s\-–—:|]+|[\s\-–—:|]+$/g, '').trim();
+  const name = title0.split(MARKER).join(' ').replace(/[\uFE0E\uFE0F\u200D]/g, '')   // the ticket emoji is often followed by an invisible variation selector
+    .replace(/\s+/g, ' ').replace(/^[\s\-–—:|]+|[\s\-–—:|]+$/g, '').trim();
   if (!name) return { status: 'unrecognised', reason: 'empty name' };
   const start = londonParts(str(raw.start ?? raw.startDate ?? raw.date));
   if (!start) return { status: 'unrecognised', reason: 'start date not understood' };

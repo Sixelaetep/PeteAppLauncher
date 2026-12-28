@@ -23,4 +23,5 @@ await t('no marker ignored', () => assert.equal(parseEvent({ title: 'Dentist', s
 await t('missing fields', () => { assert.equal(parseEvent({}).status, 'unrecognised'); assert.equal(parseEvent({ title: '🎟 X' }).status, 'unrecognised'); });
 await t('non-https link ignored', () => assert.equal(parseEvent({ title: '🎟 X', start: '2027-02-01', notes: 'http://bad.example' }).booking.ticketUrl, ''));
 await t('same event same id; different date differs', async () => { const a = await bookingId('Spencer Jones', '2027-03-12'); assert.equal(a, await bookingId('spencer  jones!', '2027-03-12')); assert.notEqual(a, await bookingId('Spencer Jones', '2027-03-13')); assert.match(a, /^mg_cal_[0-9a-f]{12}$/); });
+await t('emoji with variation selector is fully removed', () => { for (const ti of ['🎟️ Spencer Jones', 'Spencer Jones 🎟️', '🎟️Spencer Jones🎟️']) { const b = parseEvent({ title: ti, start: '2027-03-12' }).booking; assert.equal(b.name, 'Spencer Jones'); assert.ok(!/[\uFE0F\uD83C]/.test(b.name)); } });
 console.log(n, 'tests passed');
