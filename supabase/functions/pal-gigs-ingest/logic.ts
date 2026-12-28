@@ -76,3 +76,10 @@ export async function bookingId(name: string, date: string): Promise<string> {
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm + '|' + date));
   return 'mg_cal_' + [...new Uint8Array(h)].slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join('');
 }
+
+// Is this the same gig as an existing booking? Same day and the same act (one name contains the other).
+export function sameGig(a: { name: string; date: string }, b: { name?: unknown; date?: unknown }): boolean {
+  const norm = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const x = norm(a.name), y = norm(b.name);
+  return a.date === b.date && x.length >= 3 && y.length >= 3 && (x === y || x.includes(y) || y.includes(x));
+}

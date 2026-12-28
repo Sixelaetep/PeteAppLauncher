@@ -1,7 +1,7 @@
 // pal-gigs-ingest: adds a ticketed Apple Calendar event to Gigs as a booking.
 // Called by an iOS Shortcut (daily, new events with 🎟 in the title). Secrets: GIGS_INGEST_KEY, and GIGS_USER_ID (else CURVE_USER_ID).
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
-import { parseEvent, bookingId, londonToday } from './logic.ts';
+import { parseEvent, bookingId, londonToday, sameGig } from './logic.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -30,6 +30,10 @@ Deno.serve(async (req) => {
     const bk = p.booking!;
     if (bk.date < today) { results.push({ status: 'ignored', reason: 'in the past', name: bk.name, date: bk.date }); continue; }
     try {
+      // Already in Gigs (imported from PeteCal, added by hand, deleted by Pete, or sent before)? Same day and act: leave it alone.
+      const ex = await fetch(`${URL_}/rest/v1/${T}?user_id=eq.${USER}&record_key=like.mygig_*&data->>date=eq.${bk.date}&select=data&limit=200`, { headers: H });
+      if (!ex.ok) throw new Error(`${ex.status} ${await ex.text()}`);
+      if ((await ex.json() as { data: { name?: string; date?: string } }[]).some((r) => sameGig(bk, r.data || {}))) { results.push({ status: 'duplicate', name: bk.name, date: bk.date }); continue; }
       const id = await bookingId(bk.name, bk.date);
       const data = { ...bk, id, updatedAt: new Date().toISOString() };
       // Insert only if new: a repeat, a booking Pete has edited in Gigs, or one he deleted (the row stays, marked deleted) is never overwritten.
