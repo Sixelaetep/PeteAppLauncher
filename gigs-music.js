@@ -1,4 +1,4 @@
-/* gigs-music.js v4.2 (Gigs v1.04: the diary is a vertical timeline; v4.1 / Gigs v1.03: compact rows, six-month timeline, details panel on desktop and sheet on phone; GIGS v1.00; v1.02: focus() opens the diary, 27 Dec 2026): the Gigs app's copy of ftt-music.js v3.9. Own local cache (gigs_mus_db) and settings key, so it never touches Media App's copy. Tickets booked is a mark in the app only (cstate booked:true); nothing is sent to PeteCal or any calendar. Adds booked records of your own (pal_music mygig_*), a diary view (renderSection view diary) with Music / Comedy / Event colour coding, and drops the release, special and Film & TV parts from the screens. The data rows are unchanged and shared with Media App.) */
+/* gigs-music.js v4.3 (Gigs v1.09: add, edit and delete your own bookings; a booking and a tour date for the same act and day are merged into one row, with a manual Merge / Unmerge), v4.2 (Gigs v1.04: the diary is a vertical timeline; v4.1 / Gigs v1.03: compact rows, six-month timeline, details panel on desktop and sheet on phone; GIGS v1.00; v1.02: focus() opens the diary, 27 Dec 2026): the Gigs app's copy of ftt-music.js v3.9. Own local cache (gigs_mus_db) and settings key, so it never touches Media App's copy. Tickets booked is a mark in the app only (cstate booked:true); nothing is sent to PeteCal or any calendar. Adds booked records of your own (pal_music mygig_*), a diary view (renderSection view diary) with Music / Comedy / Event colour coding, and drops the release, special and Film & TV parts from the screens. The data rows are unchanged and shared with Media App.) */
 /* gigs-music.js v4.1 (Gigs v1.03): compact gig rows, six-month timeline, details open in a panel (desktop) or a sheet (phone). ftt-music.js v3.9 (PETECAL: Gigs & Trips is now called PeteCal in the wording). v3.8 (v3.8, Media App v6.20, GIG-126: Bought is now Tickets booked and then opens the gig in Gigs & Trips to add its details; an interested tour date says Interest only, no tickets booked; the No tickets button is now Can’t get tickets; gigs booked in Gigs & Trips are picked up at once) (v3.7, Media App v6.17: the Listening block moves to the Dashboard: renderListening(el) draws what Music > Playing showed (check, top artists, habits, genres, Played not followed) into an element the host gives; hasListening() and listenCount() tell the host whether to show it; the Playing view is no longer reachable; v3.6, v3.6, Media App v6.16: showDetail(id) opens one tour date, release or special in the side panel (a window on a phone) from the Dashboard feed; nothing else changed; v3.5, Media App v6.13: v3.5, Media App v6.13: renderSection view 'follow' draws Artists and Comedians in two columns with a Recommended to follow block (played twice or more, not followed: Follow or Ignore); nothing else changed; also fixes a name clash: the scope opener was declared as addArtist too and shadowed the follow function, so Follow on an artist did nothing; searchFor adds album artwork for artists; v3.4, Media App v6.06: searchFor(kind, q), followFound(kind, raw) and isFound(kind, raw) so the host's single Add box can search and follow artists and comedians. v3.3, Media App v6.05: each month's date cards sit in their own grid (.mgrid) so a single card fills the width; in Media App a special already added to Film & TV stays in Upcoming until its date has passed (badge In Film & TV); autoAddSpecials() adds the upcoming specials of comedians you follow to Film & TV once each (list kept in localStorage ftt_autoadd, so one you delete is not added again); specialWho() maps a title key to the comedians whose special it is. v3.2, Media App v6.04: comedians() (followed comedians with their TMDB person ids) and specialKeys() (film:/tv: keys of the comedy specials found) for the host's Comedy > Watch list. v3.1, Media App v6.01: the Followed artists / Followed comedians list now collapses in Music and Comedy (it was held open when a scope was set), Played-not-followed collapses too; in Media App the side panel opens only when you select a row (nothing is pre-selected), has a Close button and tells the host through paneChange, and a selection survives a refresh of the list; export clearSel. v3.0, Media App: Music has three screens again, as the original Music had: Playing (listening history and charts, played-not-followed, Last.fm check), Upcoming (tour dates and releases) and Artists (search and follow, Recommendations, export / import, back up and restore, diagnostics); Comedy uses Upcoming and Following (comedians). Every API call (Apple, TMDB, the tour-date server, cloud sync) is reported to the host run log (FTT_HOST.log) and Status shows it. A comedian row says what is next for them. v2.0: MOVED from Gigs & Trips into Film & TV Tracker, where Music and Comedy are two of its four sections (Film, TV, Music, Comedy). The module now takes its host from window.FTT_HOST (window.GAT_HOST is still read as a fallback) and draws one section at a time with renderSection(container, {scope:"music"|"comedy", view:"list"|"following"|"coming"}); the host owns the section heading and the My list / Following / Coming up bar. Music: My list = tour dates and releases marked Interested (and gigs already in Gigs & Trips); Comedy: Following and Coming up show only comedians, tour dates and specials. A release that is already out shows only Apple Music; a release still to come shows Interested, which puts an alert on the release day in the launcher and in Gigs & Trips. An Alert-me / Interested tour date whose tickets went on sale in the last 7 days is listed as on sale now. Bought still makes the gig in Gigs & Trips (through the launcher) and the link is kept on the cstate row (gig), so Open gig works from here and gigs made before the move are linked by one question to Gigs & Trips. A special added from Comedy goes to the Comedy list (title.comedy). No stored field is renamed; the pal_music rows and the gat_mus_db cache are unchanged. v1.30: COM-5 an album Apple lists twice (two catalogue ids with the same title and date, such as an explicit and a clean edition) shows once in Coming up, preferring the explicit one; Recommendations: Listen on Apple Music now removes the suggestion and it is not recommended again (saved as an 'already know' answer, with Undo), as Follow already did; v1.29: COM-4 a special that is in Film & TV Tracker leaves Coming up: straight after Add to Film & TV, and also when the title was already added there some other way (checked against the Film & TV library once each time Music opens); v1.28: COM-3 Followed artists is split into two sub-sections, Music and Comedians, each closed until opened (open on its own while searching, remembered per device); v1.27: COM-2 a comedian's tour date has a microphone tile instead of the guitar (the tour dates themselves come from pal-music-proxy v0.13.0, which looks comedians up on Ticketmaster as comedy); Add artist: Comedian note mentions tour dates; v1.26: COM-1b adding a comedian no longer closes the Add artist sheet: each Follow turns into Following ✓ so several comedians can be added in one go; v1.25: COM-1 follow comedians: Add artist has a Musician / Comedian choice; a comedian is found on TMDB and stored in the same artists list (kind 'comedian', tmdb id, optional Specials switch); new and upcoming stand-up specials (comedy films and series where they play themselves) appear in Coming up with a Specials filter, and Add to Film & TV puts one on the Want to Watch list in Film & TV Tracker; comedians are left out of play counts, Never played and the Apple Music release feed; v1.24: SUITE-18 / MUS-NEXT-1: registers itself as a part of the host app (PalShared.app.addPart) so its version shows in the Sync & Backup sheet and the Device check; nothing else changes). v1.23: (v1.23: a tour date where the artist is a support act says so (badge, detail panel, Upcoming line: Support for X) when the server (pal-music-proxy v0.12.0) records it, and Coming up has a Hide support slots switch (remembered); dates with no billing information look exactly as before; v1.22: Recommendations is now a section of its own beside Coming up and Artists (it was a pop-up window): suggestions from Last.fm and followed artists never played sit side by side on a computer, with a detail panel on the right, and in one column with larger buttons on a phone; v1.21: Recommendations has a Never played tab (followed artists with no plays: Listen on Apple Music or Unfollow) and each Last.fm suggestion has a Listen button; Played, not followed: an Ignored artist comes back when their play count goes up; Coming up: Unfollow artist on every gig and release, and on a gig also Stop tour dates and No tickets (hides the date and is not counted as Not interested); marking a second tour date of the same artist Not interested asks whether to stop following their tour dates and then whether to keep following the artist; GatMusic.listenCard() gives the launcher card Pete's listening figures; v1.20: the listening charts and top-artist cards use the whole history (all months, a year, a period switch of 30 days / 12 months / all time), plus genre cards and genres over the years; the artist panel shows plays by year; v1.19: v1.19: Pete's Apple Music history (restored from a backup file) is added to the play numbers, the artist's Listening block and Played, not followed, which can be sorted by All time; v1.18: full Music backup and restore; v1.17: v1.17: every gig shows where it was found (a Ticketmaster or JamBase tag); no more checking for tour dates when Music opens or from a button: the server checks a few artists each night and Coming up says when it last did; Diagnostics has a Connection test (one Ticketmaster and one JamBase request) and shows the JamBase usage; Check for new listening is unchanged; v1.16: the artist window on a phone has the same look and order as the computer's side panel (top card, Apple Music, switches, listening, tour dates, releases, Remove); v1.15: v1.15: the Artists page has the same order on a phone as on a computer: search, listening dashboard, folding Followed artists and Played, not followed; v1.14: v1.14: the side panel puts the main buttons (Apple Music, Tickets, Interested …) straight under the top card; Test JamBase moved into a folded Diagnostics group; Recommendations window says Refresh suggestions; v1.13: v1.13: on a computer the Artists page is search first, then a listening dashboard for Pete and Lex (top artists, plays a day / a month / by weekday), then folding sections for followed artists and played-not-followed; v1.12: v1.12: a side panel on a wide screen (tour date, release or artist details with play numbers), Export and Import of the artists list (JSON, matched against your list before anything is added), new artists are matched with Apple Music in the background; v1.11: v1.11: the Last.fm plays checked line shows today / the date (the server records only the day) and this device's own last check time when newer; v1.10: v1.10: clearer message when the daily manual-check limit is reached; Test JamBase no longer asks for the Scotland-wide list (JamBase rejects that filter); v1.09: the Music tab follows the look of the rest of Gigs & Trips (page heading, segmented tabs, a Next gig card, ticket-style rows, cards for Played not followed); Artists page: Check for new listening, rounded toggles, Test JamBase; JamBase source label; v1.08: opening a release in Apple Music removes it from the list (Undo; Show again under hidden); Played, not followed has Both / Pete / Lex buttons; v1.07: Check now renamed Check for new dates with a plain explanation; Coming up has All / Gigs / Releases filter chips; v1.06: Bought can be cancelled from the venue question without an error; v1.05: v1.05: the artist, add and recommendations windows have proper padding (text no longer touches the left edge on a computer) and evenly sized rows; v1.04: v1.04: Played, not followed gets an All played choice (one play is enough); v1.03: "The Levellers" matches the followed "Levellers" (a leading The is ignored when names are compared; plays under both spellings are added together); Check now is also on the Artists tab; v1.02: agenda() lists interested tour dates, on-sale dates and releases for Upcoming and the desktop timeline in the rest of Gigs & Trips, init() loads in the background, onChange() and focus(); v1.01: gig and release rows look different: pink date block and guitar tile for a gig, purple date block and disc tile for a release, as the gig tile in the rest of Gigs & Trips): the Music section of Gigs & Trips. Loaded on first use of the Music tab.
    Reads and writes the shared pal_music library (the same rows as music-tracker.html; field names are shared with the scheduled server function and must not be renamed).
    Trimmed on purpose: Coming up (tour dates and releases), Artists (follow switches, plays, played-not-followed, Add artist), and a Recommendations modal.
@@ -7,7 +7,7 @@
    Needs from the host (window.FTT_HOST): token(), userId(), addGig(concert) -> {gigId, existing}, gigsFor(conIds) -> {conId: gigId}, openGig(gigId), showModal(html) -> the modal's element, closeModal(), modalEl(), modalOpen(), toast(msg), navigate('following'|'coming'|'list'), hasTitle(type, tmdb), addSpecial({tmdb, type}) -> Promise. */
 (function () {
   'use strict';
-  var VERSION = '4.0', TBL = 'pal_music', UI_KEY = 'gigs_ui', STALE_PULL_MS = 120000, REL_STALE_MS = 6 * 3600 * 1000;
+  var VERSION = '4.3', TBL = 'pal_music', UI_KEY = 'gigs_ui', STALE_PULL_MS = 120000, REL_STALE_MS = 6 * 3600 * 1000;
   var H = function () { return window.FTT_HOST || window.GAT_HOST || {}; };
   function lg(api, ok, msg) { try { if (H().log) H().log(api, ok, msg); } catch (e) {} }   // v3.0: one line in the Status run log
 
@@ -477,10 +477,28 @@
       var s = spec.items[k], who = (s.aids || []).filter(function (x) { return sa[x]; }); if (!who.length || s.date < addDays(t, -SPEC_BACK_DAYS) || s.date > addDays(t, SPEC_AHEAD_DAYS)) return;
       var f = rs[s.id] || {}; if (f.ft && !(ui.hosted && s.date >= today())) return; out.push({ kind: 'sp', id: s.id, date: s.date, s: s, who: who.map(function (x) { return sa[x].name; }), whoIds: who, hidden: !!f.ni, ft: !!f.ft });
     }); }
+    out = mergeMine(out);
     return out.filter(scopeOk).sort(function (a, b) { return a.date.localeCompare(b.date) || a.id.localeCompare(b.id); });
+  }
+  // v4.3: a booking of your own and a tour date for the same act on the same day are one gig. The booking wins (your time, price and note); the tour date's ticket link is kept. A manual merge (mergedWith) works for any pair; Unmerge sets noMerge so the rule leaves the pair alone.
+  function sameAct(a, b) { var x = norm(a), y = norm(b); return x.length >= 3 && y.length >= 3 && (x === y || x.indexOf(y) >= 0 || y.indexOf(x) >= 0); }
+  function mergeMine(out) {
+    var drop = {}, any = false;
+    out.forEach(function (mi) {
+      if (!mi.mine) return; var rec = (state.bk || []).find(function (x) { return x && x.id === mi.id; }) || {}, want = rec.mergedWith || '';
+      out.forEach(function (ci) {
+        if (ci.mine || ci.kind !== 'con' || drop[ci.id]) return;
+        var hit = want ? ci.id === want : (!rec.noMerge && ci.date === mi.date && sameAct(ci.c.artist, mi.c.name));
+        if (!hit) return; drop[ci.id] = 1; any = true; mi.merged = ci.id;
+        mi.c.tm = { id: ci.id, url: ci.c.url || '', venue: ci.c.venue || '', city: ci.c.city || '', time: ci.c.time || '' };
+        if (!mi.c.url && ci.c.url) mi.c.url = ci.c.url;
+      });
+    });
+    return any ? out.filter(function (i) { return !drop[i.id]; }) : out;
   }
   function act(kind, id) {
     var c = state.concerts.find(function (x) { return x.id === id; });
+    if (!c && kind === 'tickets') c = (itemById(id) || {}).c;
     if (kind === 'interested') { var on = !(cstMap()[id] || {}).interested; setCst(id, { interested: on, ni: false }); if (on) say('Marked interested'); }
     else if (kind === 'notint') { setCst(id, { ni: true, nt: false, interested: false, alert: false, aid: c ? String(c.artistId) : undefined }); undoToast('Hidden', function () { setCst(id, { ni: false }); }); if (c) askStopTour(byId(c.artistId)); }
     else if (kind === 'notickets') { setCst(id, { nt: true, ni: false, interested: false, alert: false, aid: c ? String(c.artistId) : undefined }); undoToast('Hidden: can’t get tickets', function () { setCst(id, { nt: false }); }); }
@@ -574,6 +592,7 @@
     '.gm .pane-h{font:700 13px var(--f);text-transform:uppercase;letter-spacing:.04em;color:var(--ink3);margin:18px 4px 8px}.gm .pane-row input[type=checkbox]{width:22px;height:22px;margin:0}.gm .pbars{display:flex;align-items:flex-end;gap:4px;height:64px;padding:12px 16px 4px}.gm .pbars i{flex:1;background:var(--lime);border-radius:3px 3px 0 0;min-height:2px}' +
     '.gm .pcap{display:flex;justify-content:space-between;font-size:11px;color:var(--ink3);padding:0 16px 12px}.gm .pmini{width:100%;text-align:left;background:none;border:none;border-bottom:1px solid var(--sep);padding:10px 16px;font:600 14px var(--f);color:var(--ink);cursor:pointer;min-height:44px}' +
     '.gm .pane-poster.rel{background:#B79CFF;color:#17151C}.gm .pane-poster.sp{background:#5EEAD4;color:#17151C}.gm .acts.sub .btn{font-weight:500}.gm .acts2 .chip.pri{font-weight:700}';
+  CSS_GIGS += '.gm .bkf{display:block;margin:0 0 8px}.gm .bkf span{display:block;font-size:12px;color:var(--ink3);margin-bottom:3px}.gm .bkf input,.gm .bkf select{width:100%;font-size:16px;padding:10px 12px;border:1px solid var(--bdr);border-radius:12px;background:var(--card);color:var(--ink);box-sizing:border-box;min-height:44px;margin:0}.gm .bkr{display:flex;gap:8px}.gm .bkr .bkf{flex:1;min-width:0}';
   function ensureCssAll() { if (document.getElementById('gm-css')) return; var s = document.createElement('style'); s.id = 'gm-css'; s.textContent = CSS_PRE + CSS + CSS_POST + CSS_GIGS; document.head.appendChild(s); }
   function ensureCss() { ensureCssAll(); }
   function chip(label, on, a) { return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-m="' + a + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + label + '</button>'; }
@@ -600,7 +619,7 @@
     return (it.ft ? '<button class="btn on" disabled>In Film &amp; TV ✓</button>' : '<button class="btn pri" data-m="spadd:' + id + '"' + (busy['s' + it.id] ? ' disabled' : '') + '>' + (busy['s' + it.id] ? 'Adding…' : 'Add to Film &amp; TV') + '</button>') +
       '<button class="btn" data-m="spnotint:' + id + '">Not interested</button></div><div class="acts sub"><button class="btn" data-m="spstop:' + id + '">Stop specials</button><button class="btn" data-m="spunfollow:' + id + '">Unfollow comedian</button>';
   }
-  function srcName(c) { return c && c.src === 'mine' ? 'Your booking' : c && c.src === 'jambase' ? 'JamBase' : 'Ticketmaster'; }
+  function srcName(c) { return c && c.src === 'mine' ? (c.tm ? 'Your booking + Ticketmaster' : 'Your booking') : c && c.src === 'jambase' ? 'JamBase' : 'Ticketmaster'; }
   function itemRow(it) {
     var d = new Date(it.date + 'T00:00:00Z'), mon = dateLabel(it.date).split(' ')[2];
     if (it.kind === 'con') {
@@ -1076,11 +1095,20 @@
     var bars = keys.some(function (m) { return months[m]; }) ? '<div class="pbars" aria-hidden="true">' + keys.map(function (m) { return '<i title="' + m + ': ' + (months[m] || 0) + '" style="height:' + Math.max(3, Math.round(((months[m] || 0) / mx) * 100)) + '%"></i>'; }).join('') + '</div><div class="pcap"><span>' + keys[0] + '</span><span>plays a month</span><span>' + keys[11] + '</span></div>' : '';
     return '<div class="pane-h">Listening</div><div class="pane-card">' + pRow('Plays in total', totalPlays(k)) + appleRow(k) + yearsRow(k) + pRow('Last 7 days', playsIn(k, 7)) + pRow('Last 30 days', playsIn(k, 30)) + per + pRow('Last played', lp ? E(fmtDate(localDay(lp))) : '') + bars + '</div>';
   }
+  function minePane(it) {
+    var c = it.c, id = E(c.id), tm = c.tm, typ = c.gt ? c.gt.charAt(0).toUpperCase() + c.gt.slice(1) : '';
+    var acts = it.hidden ? pBtn('restore:' + id, 'Show again') : (c.url ? pBtn('tickets:' + id, 'Tickets', { pri: true }) : '') + pBtn('editbk:' + id, 'Edit') + (tm ? pBtn('unmerge:' + id, 'Unmerge') : pBtn('mergebk:' + id, 'Merge with tour date')) + pBtn('delbk:' + id, 'Delete');
+    return poster('YOUR BOOKING', daysPill(c.date), c.date, c.name, [c.venue, c.city].filter(Boolean).join(', '), ['Tickets booked ✓', typ, tm ? 'Also listed by Ticketmaster' : ''].filter(Boolean), window.GIGS_APP ? 'ak-' + actKind(c) : '') +
+      '<div class="pane-actions" style="margin-bottom:12px">' + acts + '</div>' +
+      '<div class="pane-card">' + pRow('Date', E(fmtDate(c.date))) + pRow('Time', E(c.time || '')) + pRow('Venue', E(c.venue)) + pRow('City', E(c.city)) + pRow('Type', E(typ)) + pRow('Price', c.price && Number(c.price) > 0 ? '£' + E(c.price) : '') + pRow('Note', E(c.tnote || c.notes || '')) +
+      (tm ? pRow('Ticketmaster time', tm.time && tm.time !== c.time ? E(tm.time) : '') + pRow('Ticketmaster venue', tm.venue && norm(tm.venue) !== norm(c.venue) ? E(tm.venue) : '') : '') + '</div>';
+  }
   function gigPane(it) {
+    if (it.mine) return minePane(it);
     var c = it.c, id = E(c.id), link = gigLink(c.id), pend = salePending(c), a = byId(c.artistId), off = /^(postponed|rescheduled|offsale)$/.test(String(c.status || ''));
     var chips = [it.support ? 'Support for ' + it.headliner : '', link ? 'Tickets booked ✓' : it.interested ? 'Interested' : '', pend ? 'On sale ' + saleText(c) : '', srcName(c)].filter(Boolean);
     var acts = it.hidden ? pBtn('restore:' + id, 'Show again') : (c.url ? pBtn('tickets:' + id, 'Tickets', { pri: true }) : '') + (link ? '' : pBtn('interested:' + id, it.interested ? 'Interested ✓' : 'Interested', { on: it.interested })) +
-      (link ? pBtn('unbook:' + id, 'Booked ✓', { on: true }) : pBtn('bought:' + id, 'Tickets booked')) + (pend ? pBtn('alert:' + id, it.alert ? 'Alert on' : 'Alert me', { on: it.alert }) : '') + pBtn('notint:' + id, 'Not interested');
+      (link ? pBtn('unbook:' + id, 'Booked ✓', { on: true }) : pBtn('bought:' + id, 'Tickets booked')) + (pend ? pBtn('alert:' + id, it.alert ? 'Alert on' : 'Alert me', { on: it.alert }) : '') + pBtn('notint:' + id, 'Not interested') + (!it.hidden && liveMine(today()).length ? pBtn('mergecon:' + id, 'Merge with my booking') : '');
     return poster('TOUR DATE', daysPill(c.date), c.date, c.artist, [c.venue, c.city].filter(Boolean).join(', '), chips, window.GIGS_APP ? 'ak-' + actKind(c) : '') +
       '<div class="pane-actions" style="margin-bottom:12px">' + acts + '</div>' +
       '<div class="pane-card">' + (window.GIGS_APP ? pRow('You logged', it.hidden ? 'Not interested' : link ? 'Tickets booked ✓' : it.interested ? 'Interested' : 'Nothing yet') + pRow('Note', E(c.tnote || c.notes || '')) : '') + pRow('Date', E(fmtDate(c.date))) + pRow('Time', E(c.time || '')) + pRow('Venue', E(c.venue)) + pRow('City', E(c.city)) + pRow('Tickets on sale', pend ? E(saleText(c)) : '') + pRow('Status', off ? E(c.status) : '') +
@@ -1472,6 +1500,63 @@
     if (!people().length) return [];
     return followed().filter(function (a) { return !isCom(a) && totalPlays(norm(a.name)) === 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
   }
+  // ── v4.3: your own bookings: add, edit, delete, merge ──
+  function bkRec(id) { return (state.bk || []).find(function (x) { return x && x.id === id && !x._deleted; }); }
+  function saveBk(rec) { rec.updatedAt = new Date().toISOString(); if (state.bk.indexOf(rec) < 0) state.bk.push(rec); save(); push('bk', rec, 'Booking'); paint(); }
+  function openBooking(id) {
+    var m = (id && bkRec(id)) || {}, typ = m.gigType === 'theatre' ? 'theatre' : (m.kind === 'music' || m.kind === 'comedy') ? m.kind : (m.id ? 'other' : 'music');
+    var f = function (lbl, nm, type, val, ph, extra) { return '<label class="bkf"><span>' + lbl + '</span><input type="' + type + '" id="bk_' + nm + '" value="' + E(val || '') + '"' + (ph ? ' placeholder="' + E(ph) + '"' : '') + (extra || '') + ' autocomplete="off"></label>'; };
+    var opts = [['music', 'Music'], ['comedy', 'Comedy'], ['theatre', 'Theatre'], ['other', 'Other']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === typ ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('');
+    modal('booking', '<div class="gm-sheet"><h2>' + (m.id ? 'Edit booking' : 'Add booking') + '</h2><div class="note">A gig, concert or theatre booking of your own. It joins the diary and the launcher card.</div>' +
+      f('Act or show', 'name', 'text', m.name, 'e.g. Spencer Jones') + '<label class="bkf"><span>Type</span><select id="bk_type">' + opts + '</select></label>' +
+      '<div class="bkr">' + f('Date', 'date', 'date', m.date) + f('Time', 'time', 'time', m.time) + '</div>' + f('Venue', 'venue', 'text', m.venue) + f('City', 'city', 'text', m.city) +
+      '<div class="bkr">' + f('Price paid (£)', 'price', 'text', m.ticketPrice, '48.40', ' inputmode="decimal"') + '</div>' + f('Ticket link (https)', 'url', 'url', m.ticketUrl, 'https://') + f('Note', 'note', 'text', m.ticketNote, 'e.g. 4 tickets, seats') +
+      '<div class="acts"><button class="btn pri" data-m="savebk:' + E(m.id || '') + '">Save</button><button class="btn" data-m="closemodal">Cancel</button></div></div>');
+  }
+  function saveBooking(id) {
+    var g = function (n) { return String((document.getElementById('bk_' + n) || {}).value || '').trim(); };
+    var name = g('name'), date = g('date'), url = g('url'), typ = g('type'), price = g('price').replace(/[£,\s]/g, '');
+    if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { say('Add the act or show and the date'); return; }
+    if (url && !/^https:\/\//.test(url)) { say('The ticket link must start with https://'); return; }
+    if (price && !(Number(price) >= 0)) { say('Price should be a number'); return; }
+    var rec = id ? bkRec(id) : null, isNew = !rec;
+    if (!rec) rec = { id: 'mg_u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), src: 'manual', booked: true };
+    Object.assign(rec, { name: name, date: date, time: g('time'), venue: g('venue'), city: g('city'), kind: typ === 'music' || typ === 'comedy' ? typ : 'other', gigType: typ, ticketUrl: url, ticketPrice: price, ticketNote: g('note') });
+    saveBk(rec); H().closeModal(); say(isNew ? 'Booking added' : 'Booking saved');
+    if (isNew) { sel = { k: 'gig', id: rec.id }; paint(); }
+  }
+  function deleteBooking(id) {
+    var rec = bkRec(id); if (!rec) return;
+    PalUI.confirm({ title: 'Delete this booking?', message: rec.name + ' on ' + fmtDate(rec.date) + '. It is removed from the diary and the launcher.', okLabel: 'Delete', cancelLabel: 'Keep' }).then(function (ok) {
+      if (!ok) return; rec._deleted = true; saveBk(rec); sel = null; try { H().closeModal(); } catch (e) {} paint();
+      undoToast('Booking deleted', function () { rec._deleted = false; saveBk(rec); });
+    });
+  }
+  function mergeList(title, rows, pickFn) {
+    modal('merge', '<div class="gm-sheet"><h2>' + E(title) + '</h2>' + (rows.length ? rows.map(function (r) { return '<div class="row"><div class="rb"><div class="rt">' + E(r.t) + '</div><div class="rs">' + E(r.s) + '</div></div><button class="btn pri" data-m="pickmerge:' + E(pickFn(r)) + '">Merge</button></div>'; }).join('') : '<div class="empty">Nothing to merge with.</div>') + '<div class="acts"><button class="btn" data-m="closemodal">Close</button></div></div>');
+  }
+  function dayGap(a, b) { return Math.abs(Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')); }
+  function openMergeBooking(mid) {
+    var m = bkRec(mid); if (!m) return;
+    var rows = comingItems().filter(function (i) { return i.kind === 'con' && !i.mine; }).sort(function (a, b) { return dayGap(a.date, m.date) - dayGap(b.date, m.date); }).slice(0, 15).map(function (i) { return { t: i.c.name && norm(i.c.name).indexOf(norm(i.c.artist)) === 0 ? i.c.name : i.c.artist + (i.c.name && norm(i.c.name) !== norm(i.c.artist) ? ': ' + i.c.name : ''), s: fmtDate(i.date) + ' · ' + [i.c.venue, i.c.city].filter(Boolean).join(', '), mid: mid, cid: i.id }; });
+    mergeList('Merge ' + m.name + ' with a tour date', rows, function (r) { return r.mid + '|' + r.cid; });
+  }
+  function openMergeConcert(cid) {
+    var it = itemById(cid); if (!it) return;
+    var rows = comingItems().filter(function (i) { return i.mine; }).sort(function (a, b) { return dayGap(a.date, it.date) - dayGap(b.date, it.date); }).map(function (i) { return { t: i.c.name, s: fmtDate(i.date) + ' · ' + [i.c.venue, i.c.city].filter(Boolean).join(', '), mid: i.id, cid: cid }; });
+    mergeList('Merge ' + it.c.artist + ' with one of your bookings', rows, function (r) { return r.mid + '|' + r.cid; });
+  }
+  function doMerge(v) {
+    var a = String(v).split('|'), rec = bkRec(a[0]); if (!rec) return;
+    var was = { mergedWith: rec.mergedWith || '', noMerge: rec.noMerge === true };
+    rec.mergedWith = a[1]; rec.noMerge = false; saveBk(rec); try { H().closeModal(); } catch (e) {}
+    sel = { k: 'gig', id: rec.id }; paint(); undoToast('Merged', function () { rec.mergedWith = was.mergedWith; rec.noMerge = was.noMerge; saveBk(rec); });
+  }
+  function unmerge(id) {
+    var rec = bkRec(id); if (!rec) return; var was = rec.mergedWith || '';
+    rec.mergedWith = ''; rec.noMerge = true; saveBk(rec); sel = null; try { H().closeModal(); } catch (e) {} paint();
+    undoToast('Unmerged: the tour date is listed again', function () { rec.mergedWith = was; rec.noMerge = false; saveBk(rec); });
+  }
   // ── events ──
   function onClick(e) {
     var b = e.target.closest && e.target.closest('[data-m]');
@@ -1528,6 +1613,14 @@
     else if (k === 'addplain') { addArtist(v, null, 'none'); H().closeModal(); say('Added ' + v + ' (no Apple Music match)'); paint(); }
     else if (k === 'aapple') { var a = byId(v); if (a) openLink(artistUrl(a)); }
     else if (k === 'aremove') { var ar = byId(v); if (ar) { ar._deleted = true; touch(ar); H().closeModal(); undoToast(ar.name + ' removed', function () { ar._deleted = false; touch(ar); paint(); }); paint(); } }
+    else if (k === 'addbk') openBooking('');
+    else if (k === 'editbk') openBooking(v);
+    else if (k === 'savebk') saveBooking(v);
+    else if (k === 'delbk') deleteBooking(v);
+    else if (k === 'mergebk') openMergeBooking(v);
+    else if (k === 'mergecon') openMergeConcert(v);
+    else if (k === 'pickmerge') doMerge(v);
+    else if (k === 'unmerge') unmerge(v);
     else act(k, v);
   }
   function onChange(e) {
@@ -1637,7 +1730,7 @@
   function comedians() { try { return followed().filter(isCom).map(function (a) { return { id: a.id, name: a.name, tmdb: a.tmdb || null }; }); } catch (e) { return []; } }
   function specialKeys() { var o = []; try { Object.keys((spec && spec.items) || {}).forEach(function (k) { var x = spec.items[k]; if (x && x.tmdb) o.push((x.type === 'tv' ? 'tv:' : 'film:') + x.tmdb); }); } catch (e) {} return o; }
   window.FttMusic = window.GatMusic = {
-    liveMine: liveMine, mineCount: function () { return liveMine(today()).length; }, bookedCount: function () { return comingItems().filter(function (i) { return !i.hidden && gigLink(i.id); }).length; },
+    addBooking: function () { openBooking(''); }, liveMine: liveMine, mineCount: function () { return liveMine(today()).length; }, bookedCount: function () { return comingItems().filter(function (i) { return !i.hidden && gigLink(i.id); }).length; },
     searchFor: searchFor, followFound: followFound, isFound: isFound, comedians: comedians, specialKeys: specialKeys, specialWho: specialWho, autoAddSpecials: autoAddSpecials,
     listenCard: listenCard,
     version: VERSION, pane: pane, render: render, renderSection: renderSection, showDetail: showDetail, renderListening: renderListening, hasListening: hasListening, listenCount: listenCount, clearSel: clearSel, counts: counts, upcomingAll: upcomingAll, status: status, testApple: testApple, testTmdb: testTmdb, connTest: connTest, checkNow: function () { return checkNow(false); }, pullNow: function () { return pull(true); }, addArtist: openAddFor, scopeFor: scopeFor, boot: boot, pull: pull, paint: paint, init: init, exportBackup: exportBackup, agenda: agenda, focus: focus, onChange: function (f) { subs.push(f); }, _state: function () { return { state: state, rel: rel, spec: spec, ui: ui, busy: busy, ready: ready }; },
