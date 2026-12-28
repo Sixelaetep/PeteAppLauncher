@@ -17,6 +17,7 @@ const str = (v: unknown): string => v == null ? '' : typeof v === 'string' ? v :
 export function guessType(text: string): { kind: Kind; gigType: string } {
   const t = text.toLowerCase();
   if (/comedy|comedian|stand[- ]?up|\blive at the apollo\b|\bfringe\b/.test(t)) return { kind: 'comedy', gigType: 'comedy' };
+  if (/cinema|\bfilm\b|\bmovie\b|odeon|cineworld|\bvue\b|everyman|curzon|picturehouse|imax|\bgft\b|glasgow film theatre/.test(t)) return { kind: 'other', gigType: 'cinema' };
   if (/theatre|theater|musical|\bplay\b|panto|pantomime|opera|ballet|\bdance\b|royal conservatoire|king'?s theatre|citizens/.test(t)) return { kind: 'other', gigType: 'theatre' };
   if (/concert|\bgig\b|\btour\b|\blive\b|festival|\bband\b|orchestra|sold out show|arena|barrowland|o2 |hydro/.test(t)) return { kind: 'music', gigType: 'music' };
   return { kind: 'other', gigType: 'other' };
