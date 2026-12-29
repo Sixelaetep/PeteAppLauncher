@@ -8,7 +8,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Food v2.56</title>
+<title>Food v2.57</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -309,6 +309,7 @@ html.pal-rail-min #rail .link.small{font-size:0;text-decoration:none}html.pal-ra
 nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 .panel{border:0!important;border-radius:16px 16px 0 0!important;box-shadow:var(--pu-sh)!important}
 @media (min-width:700px){.panel{border-radius:16px!important}}
+/* v2.57 (LAR-092, Pete 29 Dec 2026): Week panel search: planned meals that match come first, then up to 8 other recipes under Other recipes; tapping one adds an ordinary planned meal (no day) to Meals to pick, with Undo. No new field, no migration. */
 /* v2.56 (LAR-091, Pete 29 Dec 2026): on Use up rows Slot in and Waste sit together at the right edge and no longer shift with the tag text; layout only. */
 /* v2.55 (LAR-090, Pete 29 Dec 2026): a Waste button on Use up rows and the stock item sheet takes an amount out of stock and saves a waste_ record (same shape as larder_log_waste, by pete/lex, with undo); Add to the list has a For choice (Stock or an emergency box) saved as the existing forBox field. No migration. */
 /* v2.54 (LAR-089, Pete 29 Dec 2026): Add to the list has Save and add another / Save and close / Close at the top and bottom; add another gives a fully blank form. No data change. */
@@ -337,7 +338,7 @@ nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.56';
+var PAL_APP_VERSION = '2.57';
 try { document.getElementById('hdrV').textContent = 'v' + PAL_APP_VERSION; } catch (e) {}
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
@@ -2377,6 +2378,13 @@ NEWSHEET.slotIn = function (s) {
   h += '<div class="btns" style="margin-top:14px"><button class="btn grow" data-act="siSave">Slot in</button></div>';
   return h;
 };
+ACT.wkRecAdd = function (e, v, el) {
+  var rid = el && el.getAttribute('data-id'), rec = rid && get(rid), mon = v || wkMon(ui.wkOff || 0); if (!rec) return;
+  var meal = recMeals(rec)[0] || 'dinner', pt = num(rec.servings) || 2, nid = null;
+  editWeek(mon, function (ms) { nid = nextMealId(mon, meal, ms); ms.push({ id: nid, meal: meal, text: rec.name, status: 'planned', portions: pt, recipeId: rec.id }); });
+  render(); publishCard();
+  toast('Added ' + rec.name + ' to Meals to pick', { undo: function () { editWeek(mon, function (ms) { var k = ms.findIndex(function (x) { return x.id === nid; }); if (k >= 0) ms.splice(k, 1); }); render(); publishCard(); } });
+};
 ACT.siSave = function () {
   var s = ui.sheet; if (!s || s.type !== 'slotIn') return; var i = get(s.id); if (!i) { toast('That item is gone'); return; }
   var q = num(val('siQty')); if (!(q > 0)) { toast('Say how much'); return; } if (q > num(i.qty)) { q = num(i.qty); toast('Only ' + fmtQty(i.qty, i.unit) + ' in stock'); }
@@ -2792,11 +2800,14 @@ VIEWS.week = function () {
   });
   h += '</div><aside class="wkpan" data-drop=""><div class="wkph"><b>Meals to pick</b><button class="link" data-act="mealAdd" data-v="' + mon + '">+ Add</button></div><input id="wkQ" type="search" placeholder="Search meals…" value="' + esc(ui.wkQ || '') + '"><div class="wktr" style="display:flex;gap:6px;margin:4px 0"><div class="wktpl wkc" data-tpl="restaurant" style="flex:1;cursor:grab;touch-action:none;border-style:dashed;justify-content:center">⠿ Eating out</div><div class="wktpl wkc" data-tpl="takeaway" style="flex:1;cursor:grab;touch-action:none;border-style:dashed;justify-content:center">⠿ Takeaway</div></div><p class="mut small wkphint" style="margin:4px 0">Drag a meal or Eating out / Takeaway onto a day. Tap a meal to open it.</p><p class="mut small wkphint2" style="margin:4px 0">Tap a meal to open it. To put it on a day, use + Add on that day.</p>';
   var un = W.un.filter(function (m) { return !q || mealName(m).toLowerCase().indexOf(q) >= 0; });
-  if (!un.length) h += '<p class="empty small">' + (q ? 'No match.' : 'Everything is planned. Meals with no day wait here.') + '</p>';
+  var otherRecs = q ? all('recipe').filter(function (r) { return !r.emergency && norm(r.name).indexOf(norm(q)) >= 0 && !un.some(function (m) { return m.recipeId === r.id; }); }).sort(function (a, b) { return a.name.localeCompare(b.name); }) : [];
+  if (!un.length && !otherRecs.length) h += '<p class="empty small">' + (q ? 'No match.' : 'Everything is planned. Meals with no day wait here.') + '</p>';
+  if (q && un.length && otherRecs.length) h += '<p class="mut small" style="margin:6px 0 2px"><b>Planned meals</b></p>';
   MEALS.forEach(function (S) {
     var ms = wkInSlot(un, S[0]); if (!ms.length) return;
     h += '<details class="wkdet" data-wk="' + S[0] + '"' + (q || wkOpen(S[0], S[0] === 'dinner') ? ' open' : '') + '><summary><b>' + S[1] + '</b> <span class="mut small">· ' + ms.length + '</span></summary>' + ms.map(function (m) { return wkChip(m, mon, avail, meals, 'eat'); }).join('') + '</details>';
   });
+  if (otherRecs.length) h += '<p class="mut small" style="margin:10px 0 4px"><b>Other recipes</b> <span>(tap to add to Meals to pick' + (otherRecs.length > 8 ? '; first 8 of ' + otherRecs.length : '') + ')</span></p>' + otherRecs.slice(0, 8).map(function (r) { return '<button class="wkc" style="width:100%;text-align:left;cursor:pointer" data-act="wkRecAdd" data-id="' + esc(r.id) + '" data-v="' + mon + '"><span class="wkt">' + esc(r.name) + '</span><span class="mut small">+ Add</span></button>'; }).join('');
   h += '</aside></div>' + wkSortOut(W, off) + wkShopSection() + useUpBlock(off);
   return { main: h, pane: '', nopane: true };
 };
