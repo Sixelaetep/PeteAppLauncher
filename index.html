@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P Apps v12.141</title>
+<title>P Apps v12.142</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <!-- PET-124 v11.20: connection hint only — opens DNS/TLS to Supabase while the page parses, ahead of the session
@@ -1442,10 +1442,10 @@ body { font-feature-settings:'tnum' 1; }
      related diagnostics update — that whole system was removed at
      PET-092; see the comment left in its place further down.) -->
 <script>window._palM&&_palM('script: pal-shared.js requested (page waits for it)');</script>
-<script src="pal-shared.js?v=12.141"></script>
+<script src="pal-shared.js?v=12.142"></script>
 <script>window._palM&&_palM('script: pal-shared.js done');</script>
 <script>try{PalRail.init({app:'launcher',bottom:[]});}catch(e){}</script>
-<script src="pal-weather.js?v=1.1"></script>
+<script src="pal-weather.js?v=1.2"></script>
 <script>
 // ══════════════════════════════════════════════════════════════════
 // SUPABASE AUTH — replaces PIN system
@@ -1456,8 +1456,8 @@ const SB_KEY  = window.PAL_CONFIG.SB_KEY;
 const KNOWN_USERS = window.PAL_CONFIG.KNOWN_USERS;
 
 // ── State ──────────────────────────────────────────────────────────
-const LAUNCHER_VERSION = 'v12.141';   // v12.141: tomorrow's forecast on Home (see below)
-// prev:   // v12.140 (DEVICE-1): cloud pull reads PeteCal's summary (Home Next event on a device where PeteCal is not open) and skips Vault quietly
+const LAUNCHER_VERSION = 'v12.142';   // v12.142 (WX-2): weather location setting (Customize layout), synced in the layout config
+// prev:   // v12.141: tomorrow's forecast on Home; v12.140 (DEVICE-1): cloud pull reads PeteCal's summary (Home Next event on a device where PeteCal is not open) and skips Vault quietly
 try { window.PalShared && window.PalShared.app && window.PalShared.app.register({ id: 'launcher', name: 'P Apps', version: LAUNCHER_VERSION }); } catch (e) {}   // v12.21 (SUITE-18): the launcher states its own version once, like every app will
 try { document.querySelectorAll('.nav-logo .nav-version').forEach(function (n) { n.textContent = LAUNCHER_VERSION; }); } catch (e) {}   // v12.17: the desktop bar badge follows the constant   // v11.64: single source for the version shown in the menu, the backup manifest and the Device check (keep equal to <title>)
 let currentUser = null;   // KNOWN_USERS entry
@@ -1829,7 +1829,8 @@ function mergeLayoutConfig(saved) {
         lar.iconOrder = nxt === Infinity ? bud.order + 1 : (bud.order + nxt) / 2; }
     }
   }
-  return { layoutRev: LAYOUT_REV, navStyle: saved.navStyle === 'menu' ? 'menu' : 'icons', groups, apps };   // v12.09: icons unless explicitly menu
+  const wx = saved.weather && isFinite(saved.weather.lat) && isFinite(saved.weather.lon) ? { name: String(saved.weather.name || ''), lat: +saved.weather.lat, lon: +saved.weather.lon } : undefined;   // v12.142: weather place (synced with the layout)
+  return { layoutRev: LAYOUT_REV, navStyle: saved.navStyle === 'menu' ? 'menu' : 'icons', groups, apps, weather: wx };   // v12.09: icons unless explicitly menu
 }
 
 // PET-101: 'pal_layout_dirty' marks a local edit the cloud hasn't confirmed
@@ -1846,6 +1847,7 @@ function layoutRenderAll() {
   renderNavIcons();
   renderHomeGrid();
   renderLayoutSettings();
+  try { window._wxAt = 0; homeWeather(); } catch (e) {}   // v12.142: pick up the weather place after the layout loads or changes
 }
 
 // Cloud step, shared by first load and return-to-foreground. Returns quietly
@@ -2047,6 +2049,40 @@ function renderLayoutSettings() {
   });
   html += '</div><button type="button" class="lo-b" style="width:auto;padding:0 14px;margin-top:8px" onclick="layoutResetIconOrder()">Match the card order</button>';
   body.innerHTML = html;
+  try { weatherSettingsUI(body); } catch (e) {}
+}
+
+// v12.142: Weather location. Search a place name (Open-Meteo geocoding, free, no key), pick a match; saved in the layout config so it syncs to every device.
+function weatherSettingsUI(body) {
+  if (!window.PalWeather) return;
+  const cur = layoutConfig && layoutConfig.weather, box = document.createElement('div');
+  const h = document.createElement('h4'); h.setAttribute('style', 'font:700 12px var(--f);letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);margin:16px 0 6px'); h.textContent = 'Weather location'; box.appendChild(h);
+  const p = document.createElement('p'); p.setAttribute('style', 'font-size:12px;color:var(--ink3);margin:0 0 8px;line-height:1.5');
+  p.textContent = 'Forecast shown on Home and in PeteCal: ' + (cur && cur.name ? cur.name : 'Glasgow') + '. Search a town or city and pick it. Saved for all your devices.'; box.appendChild(p);
+  const row = document.createElement('div'); row.setAttribute('style', 'display:flex;gap:8px;flex-wrap:wrap');
+  const inp = document.createElement('input'); inp.type = 'search'; inp.placeholder = 'Town or city, e.g. Edinburgh'; inp.setAttribute('aria-label', 'Weather location'); inp.setAttribute('style', 'flex:1;min-width:160px');
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'lo-b'; go.textContent = 'Search'; go.setAttribute('style', 'width:auto;padding:0 14px');
+  const rs = document.createElement('button'); rs.type = 'button'; rs.className = 'lo-b'; rs.textContent = 'Back to Glasgow'; rs.setAttribute('style', 'width:auto;padding:0 14px'); rs.disabled = !cur;
+  row.appendChild(inp); row.appendChild(go); row.appendChild(rs); box.appendChild(row);
+  const out = document.createElement('div'); out.setAttribute('style', 'margin-top:8px'); box.appendChild(out);
+  function pick(pl) { layoutConfig.weather = pl || undefined; if (!pl) delete layoutConfig.weather; saveLayoutConfig(); window._wxAt = 0; homeWeather(); }
+  function run() {
+    const q = inp.value.trim(); if (q.length < 2) return; out.textContent = 'Searching…';
+    window.PalWeather.search(q, function (rs2) {
+      out.textContent = '';
+      if (!rs2) { out.textContent = 'Could not search just now (offline?). Try again.'; return; }
+      if (!rs2.length) { out.textContent = 'No match. Try the town or city name on its own.'; return; }
+      rs2.forEach(function (r) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'lo-b'; b.setAttribute('style', 'display:block;width:100%;text-align:left;margin:0 0 6px;padding:0 12px');
+        b.textContent = [r.name, r.region, r.country].filter(Boolean).join(', ');
+        b.addEventListener('click', function () { pick({ name: r.name, lat: Math.round(r.lat * 1000) / 1000, lon: Math.round(r.lon * 1000) / 1000 }); });
+        out.appendChild(b);
+      });
+    });
+  }
+  go.addEventListener('click', run); inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+  rs.addEventListener('click', function () { pick(null); });
+  body.appendChild(box);
 }
 
 // v12.92 (LAR-022): apps whose icon is in the top bar, in top-bar order (iconOrder when set, else the card order)
@@ -2592,6 +2628,7 @@ function homeWeather() {   // v12.111: Glasgow weather under the date (display o
   try {
     const el = document.getElementById('homeWx');
     if (!el || !window.PalWeather) return;
+    if (layoutConfig && window.PalWeather.setPlace) window.PalWeather.setPlace(layoutConfig.weather || null);   // v12.142: the chosen place (synced with the layout)
     window.PalWeather.load(function (d) {
       try {
         if (!d || !d.cur) return;
@@ -2600,7 +2637,7 @@ function homeWeather() {   // v12.111: Glasgow weather under the date (display o
         el.textContent = '';
         const b = document.createElement('b'); b.textContent = d.cur.t + '°'; el.appendChild(b);
         const w = document.createElement('span'); w.textContent = window.PalWeather.icon(d.cur.code) + ' ' + window.PalWeather.word(d.cur.code); el.appendChild(w);
-        if (y) { const m = document.createElement('small'); m.textContent = '↓' + y.min + '° ↑' + y.max + '°' + (y.rain != null ? ' · 💧' + y.rain + '%' : ''); el.appendChild(m); }
+        if (y) { const m = document.createElement('small'); m.textContent = '↓' + y.min + '° ↑' + y.max + '°' + (y.rain != null ? ' · 💧' + y.rain + '%' : '') + ' · ' + (window.PalWeather.place().name || 'Glasgow'); el.appendChild(m); }
         const kt = new Date(k.getFullYear(), k.getMonth(), k.getDate() + 1), tk = kt.getFullYear() + '-' + String(kt.getMonth() + 1).padStart(2, '0') + '-' + String(kt.getDate()).padStart(2, '0'), tm = d.days[tk];
         if (tm) {   // v12.141: tomorrow's forecast on the right of the same row
           const r = document.createElement('div'); r.className = 'wx-tm';
