@@ -1196,6 +1196,11 @@ Combined bundle of `pal-config.js` + `pal-sync.js` + `pal-utils.js`, concatenate
 - **Shared device:** Pete's keys are unchanged (`pal_layout_cache`, `pal_layout_dirty`); Lex's are `..._lex`. Sign-out clears the in-memory layout and resets the weather place (so the next person never inherits it); the standalone flags for Claims/Horizon are written only for Pete. The pre-paint bar-style script still reads Pete's copy, so Lex may see the bar settle once her layout loads on a device where Pete chose the menu.
 - **Stage 1:** headless run of both users on one device: Pete (8 cards, Edinburgh, menu, saved), sign-out clears the place, Lex (6 cards, no Habits/Gratitude, own Oban place, own keys), Pete again (own layout and place restored); no script errors. Not tested: live Supabase, real second device, phone layout.
 
+### Launcher v12.145 — WX-5 — weather layout refined for the phone (Pete, 29 Dec 2026)
+- **Request (screenshot, iPhone):** the row wrapped untidily (pill, today's number and condition on one line, details and place name on the next, Tomorrow right-aligned on a third).
+- **Change:** the switch pill sits on its own row; Today and Tomorrow are two matching blocks side by side (heading, big temperature, icon and condition, low/high and rain %). Today's heading carries the place name ("Today · Glasgow"); Tomorrow's big number is its high. Desktop uses the same two blocks, capped at 520px. No data or behaviour change.
+- **Stage 1:** syntax check and headless render at 390px and 1200px. Not tested: real phone.
+
 ### Launcher v12.144 — WX-4 — Weather location at the top of Customize layout (Pete, 29 Dec 2026)
 - Layout change only: the Weather location section now sits first in Customize layout (was last). No data or behaviour change. Stage 1: syntax check and headless render (section is the first child). Not tested: phone layout.
 
