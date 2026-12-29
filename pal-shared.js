@@ -382,6 +382,8 @@ window.PalSync = (function () {
     // in addition to being thrown as before — existing callers that catch
     // and log the error see identical behaviour; the queue is purely
     // additive and flushes itself on the next session arrival.
+    var _cutOff = {};
+    function _clearCutOff(t) { if (!_cutOff[t]) return; delete _cutOff[t]; try { if (window.PalLog && window.PalLog.resolve) window.PalLog.resolve('sync', 'push ' + t + ': '); } catch (x) {} }   // 1.28.0
     async function upsert(id, data) {
       if (!hasSession()) return;
       const recordKey = prefix + id;
@@ -400,11 +402,13 @@ window.PalSync = (function () {
             const post = await sbFetch('/' + tableName, 'POST', row);
             if (!post.ok) { const err = new Error('POST failed: ' + (await post.text())); err.status = post.status; throw err; }
           }
+          _clearCutOff(tableName);
         } else {
           const err = new Error('PATCH failed: ' + (await patch.text())); err.status = patch.status; throw err;
         }
       } catch (err) {
         if (err && err.status === 401) _queueForRetry(tableName, prefix, id, data, shared);
+        else if (!(err && err.status)) _cutOff[tableName] = 1;   // 1.28.0: remember a network cut-off so a later success can clear its log line
         try { if (window.PalLog && !(err && err.status === 401)) window.PalLog.record('sync', 'push ' + tableName + ': ' + (err && err.status ? 'HTTP ' + err.status : String(err && err.message || err).slice(0, 60)), ''); } catch (x) {}   // 1.13.0: failure noted for the Device check; never changes what the app sees
         throw err;
       }
@@ -868,7 +872,7 @@ window.PalContract = (function () {
     function done() { cloudPull = res; return res; }
     if (!(window.PalSync && window.PalSync.hasSession && window.PalSync.hasSession())) { res.error = 'no session'; return Promise.resolve(done()); }
     var uid = window.PalSync.getUserId();
-    var allow = Array.isArray(opts.apps) ? opts.apps : null, retired = Array.isArray(opts.retired) ? opts.retired : null;   // 1.14.0: opts.retired
+    var allow = Array.isArray(opts.apps) ? opts.apps : null, retired = Array.isArray(opts.retired) ? opts.retired : null, ignore = Array.isArray(opts.ignore) ? opts.ignore : null;   // 1.28.0: opts.ignore   // 1.14.0: opts.retired
     return Promise.resolve(window.PalSync.fetchTableRows(CLOUD_TABLE)).then(function (rows) {
       res.rows = rows.length;
       if (retired) retired.forEach(function (rid) { if (/^[A-Za-z0-9_-]{1,24}$/.test(rid)) { try { localStorage.removeItem(PREFIX + rid); } catch (e) {} } });   // 1.14.0: leftover local copies of retired apps go whether or not a cloud row exists
@@ -876,6 +880,7 @@ window.PalContract = (function () {
         var id = r && r.record_key, c = r && r.data;
         if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(id)) { rej(id, 'bad row key'); return; }
         if (retired && retired.indexOf(id) >= 0) { res.retired++; return; }   // 1.14.0: a retired app's row is skipped quietly and its local copy removed
+        if (ignore && ignore.indexOf(id) >= 0) { res.retired++; return; }   // 1.28.0: a current app the launcher does not read: skipped quietly, local copy kept
         if (!c || typeof c !== 'object') { rej(id, 'no data'); return; }
         if (c.v !== 1) { rej(id, 'v is not 1'); return; }
         if (c.appId !== id) { rej(id, 'appId does not match the row key'); return; }
@@ -1780,7 +1785,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.27.0';   // 1.27.0 (PETECAL-1, 28 Dec 2026): PalRail icon tile 'petecal' added (display only). // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
+  api.VERSION = '1.28.0';   // 1.28.0 (DEVICE-1, 29 Dec 2026): a push cut off by the browser ('Load failed') is removed from the error log when the next push to that table succeeds (PalLog.resolve); PalContract.pullCloud opts.ignore skips named rows quietly. Additive. // 1.27.0 (PETECAL-1, 28 Dec 2026): PalRail icon tile 'petecal' added (display only). // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
    // (older)    // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.14', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
@@ -1853,7 +1858,11 @@ window.PalShared = (function () {
       try { var r = e && e.reason; record('promise', r && r.message ? r.message : r, ''); } catch (x) {}
     });
   } catch (e) {}
-  window.PalLog = { VERSION: VERSION, record: record, list: list, newCount: newCount, newest: newest, markSeen: markSeen, clear: clear };
+  // 1.28.0: drop network cut-off lines ('push <table>: Load failed' and similar, never HTTP errors) once the same push has since succeeded.
+  function resolve(kind, prefix) {
+    try { var o = read(), n = o.items.length; o.items = o.items.filter(function (i) { return !(i && i.k === kind && String(i.m).indexOf(prefix) === 0 && !/^HTTP /.test(String(i.m).slice(prefix.length))); }); if (o.items.length !== n) write(o); } catch (e) {}
+  }
+  window.PalLog = { VERSION: VERSION, resolve: resolve, record: record, list: list, newCount: newCount, newest: newest, markSeen: markSeen, clear: clear };
 })();
 
 /* ===== PalRail 1.0.0 (RAIL-1, 27 Dec 2026): the desktop left panel can collapse, and Settings and Sync sit at the foot of it, in every app.
