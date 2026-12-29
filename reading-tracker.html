@@ -13,7 +13,7 @@
 // Apply any explicit global theme preference before first paint. v2.4
 (function(){try{if(localStorage.getItem('pal_theme')==='light')document.documentElement.setAttribute('data-theme','light');}catch(e){}})();
 </script>
-<title>Read v3.143</title>
+<title>Read v3.144</title>
 <style>
   :root {
     --bg:       #0E0D12;
@@ -1441,7 +1441,7 @@ html.pal-rail-min .rt-nav-btn{font-size:0;gap:0;justify-content:center;padding:0
 <!-- ── Sticky top bar ── -->
 <div class="rt-topbar">
   <div class="rt-topbar-row">
-    <div class="rt-logo">Read <span>v3.143</span></div>
+    <div class="rt-logo">Read <span>v3.144</span></div>
     <div class="rt-topbar-right">
       <button class="sync-chip state-local" id="rtSyncBadge" onclick="openRtDataModal()" title="Sync status / Backup &amp; data"><span class="sync-chip-dot" id="rtSyncDot"></span><span id="rtSyncText">Local</span></button>
     </div>
@@ -2325,12 +2325,12 @@ html.pal-rail-min .rt-nav-btn{font-size:0;gap:0;justify-content:center;padding:0
      getDateRange, getPeriodLabel) gave the PREVIOUS day for the whole of British Summer Time, because toISOString() converts to UTC. They now
      use localISODate() (PalShared.localISO from pal-shared.js 1.0.0, with an identical inline fallback). The pal-shared.js tag is moved from
      ?v=3.89 to ?v=3.100 so this file loads the 1.0.0 copy. -->
-<script src="pal-shared.js?v=3.143"></script>
+<script src="pal-shared.js?v=3.144"></script>
 <script src="pal-store.js?v=1.0.0"></script>
 <script>try{PalRail.init({logo:'.rt-logo',tile:'reading',app:'reading',bottom:['#rtSyncBadge']});}catch(e){}</script>
 <script>
 /* v3.113 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='3.143';
+var PAL_APP_VERSION='3.144';
 /* v3.127 (AUTH-4): 'All books by …' while searching the Book List and in Find an author (opens the author's page without following); 'Remember in Gigs & Trips' on upcoming books (and an optional Add Interested books switch, off by default) via the launcher relay. New optional field gig on the book flag (bkflag_ rows, ignored by older builds). No existing field or storage key changed. */
 /* v3.126 (PERF-002): version and library tag only, so the app loads pal-shared 1.15.0 (changed-rows pull). No data, storage or app logic change. */
 /* v3.125 (LOOK-PAPER): typewriter, sharp edges, ruled paper. No data, storage or sync change. */
@@ -8621,6 +8621,14 @@ function bkIsbn(raw) {   // → cleaned ISBN-10 / ISBN-13 with a valid check dig
   if (/^\d{13}$/.test(s)) { let n = 0; for (let i = 0; i < 12; i++) n += +s[i] * (i % 2 ? 3 : 1); return (10 - n % 10) % 10 === +s[12] ? s : null; }
   return null;
 }
+// v3.144 (ISBN-1): choose an ISBN for an ENGLISH edition. `verified` = ISBNs of editions the service says are English; `others` = every ISBN listed for the work (all languages mixed).
+// Order: verified + English registration group (978-0, 978-1, 979-8, or a 10-digit starting 0/1), then any other ISBN with an English group, then a verified one from another group (e.g. an English edition printed in India). Never a bare "first in the list": no safe choice returns "" (leave it blank).
+function bkEngPrefix(x) { return x.length === 13 ? /^(9780|9781|9798)/.test(x) : /^[01]/.test(x); }
+function bkPickIsbn(verified, others) {
+  const clean = l => (l || []).map(bkIsbn).filter(Boolean), by13 = l => l.filter(x => x.length === 13).concat(l.filter(x => x.length !== 13));
+  const v = by13(clean(verified)), o = by13(clean(others));
+  return v.find(bkEngPrefix) || o.find(bkEngPrefix) || v[0] || "";
+}
 async function bkGet(url, ms) {   // v3.84: 20 s default, one retry on timeout / network error / 429 / 5xx; errors say what happened
   let last = null;
   for (let n = 0; n < 2; n++) {
@@ -8659,7 +8667,7 @@ function bkFromOLData(d, isbn) {
 }
 function bkFromGB(v, isbn) {
   const i = v.volumeInfo || {}, img = (i.imageLinks && (i.imageLinks.thumbnail || i.imageLinks.smallThumbnail) || "").replace(/^http:/, "https:");
-  const ids = (i.industryIdentifiers || []).map(x => x.identifier), pick = isbn || ids.find(x => bkIsbn(x) && x.length === 13) || ids.find(x => bkIsbn(x)) || "";
+  const ids = (i.industryIdentifiers || []).map(x => x.identifier), pick = isbn || bkPickIsbn(i.language === "en" ? ids : [], ids);
   return { title: (i.title || "") + (i.subtitle ? ": " + i.subtitle : ""), author: (i.authors || []).join(", "), pages: i.pageCount || 0, publisher: i.publisher || "",
     publishYear: bkYear(i.publishedDate), isbn: pick, coverId: "", coverUrl: img, genre: bkGenre(i.categories), source: "gb" };
 }
@@ -8698,9 +8706,10 @@ async function bkLookupCore(isbn, title, author) {
   const out = { results: [], note: "", failed: false };
   let olErr = "";
   const OLF = "&fields=title,author_name,first_publish_year,cover_i,isbn,number_of_pages_median,publisher,subject";
+  const OLF_EN = OLF + ",editions,editions.isbn,editions.language&language=eng";   // v3.144 (ISBN-1): English editions only, and their own ISBNs
   const olMap = d => ({ title: d.title || "", author: (d.author_name || []).slice(0, 2).join(", "), pages: d.number_of_pages_median || 0,
     publisher: (d.publisher || [])[0] || "", publishYear: d.first_publish_year ? String(d.first_publish_year) : "",
-    isbn: (d.isbn || []).find(x => x.length === 13 && bkIsbn(x)) || (d.isbn || []).find(x => bkIsbn(x)) || "",
+    isbn: bkPickIsbn([].concat.apply([], ((d.editions && d.editions.docs) || []).map(e => e.isbn || [])), d.isbn || []),
     coverId: d.cover_i ? String(d.cover_i) : "", coverUrl: "", genre: bkGenre(d.subject), source: "ol" });
   try {
     if (isbn) {
@@ -8709,12 +8718,12 @@ async function bkLookupCore(isbn, title, author) {
     } else {
       // v3.85: an exact title is not needed. Strict title/author first, then a loose free-text search, then the first words of the title only
       const tries = [];
-      if (title || author) tries.push("limit=5" + OLF + (title ? "&title=" + encodeURIComponent(title) : "") + (author ? "&author=" + encodeURIComponent(author) : ""));
+      if (title || author) tries.push("limit=5" + OLF_EN + (title ? "&title=" + encodeURIComponent(title) : "") + (author ? "&author=" + encodeURIComponent(author) : ""));
       const loose = [bkWords(title), bkWords(author)].filter(Boolean).join(" ");
-      if (loose && title) tries.push("limit=5" + OLF + "&q=" + encodeURIComponent(loose));
-      if (title && bkWords(title).split(" ").length > 2) tries.push("limit=5" + OLF + "&q=" + encodeURIComponent(bkWords(title, 3) + (author ? " " + bkWords(author) : "")));
-      for (const t of tries) {
-        const j = await bkGet("https://openlibrary.org/search.json?" + t);
+      if (loose && title) tries.push("limit=5" + OLF_EN + "&q=" + encodeURIComponent(loose));
+      if (title && bkWords(title).split(" ").length > 2) tries.push("limit=5" + OLF_EN + "&q=" + encodeURIComponent(bkWords(title, 3) + (author ? " " + bkWords(author) : "")));
+      for (const t of tries.concat(tries.map(x => x.replace(OLF_EN, OLF)))) {   // English-only attempts first; the plain ones only if those find nothing or the service refuses the English options
+        let j; try { j = await bkGet("https://openlibrary.org/search.json?" + t); } catch (e) { if (t.indexOf("language=eng") < 0) throw e; continue; }
         (j.docs || []).slice(0, 5).forEach(d => out.results.push(olMap(d)));
         if (out.results.length) break;
         await bkSleep(1000);
@@ -8726,8 +8735,8 @@ async function bkLookupCore(isbn, title, author) {
     const qs = isbn ? ["isbn:" + isbn] : [[title ? "intitle:" + title : "", author ? "inauthor:" + author : ""].filter(Boolean).join("+"), [bkWords(title), bkWords(author)].filter(Boolean).join(" ")];
     for (const q of qs) {
       if (!q) continue;
-      const j = await bkGet("https://www.googleapis.com/books/v1/volumes?maxResults=5&printType=books&q=" + encodeURIComponent(q).replace(/%2B/g, "+"));
-      (j.items || []).slice(0, 5).forEach(v => out.results.push(bkFromGB(v, isbn)));
+      const j = await bkGet("https://www.googleapis.com/books/v1/volumes?maxResults=5&printType=books" + (isbn ? "" : "&langRestrict=en") + "&q=" + encodeURIComponent(q).replace(/%2B/g, "+"));
+      (j.items || []).filter(v => isbn || !(v.volumeInfo && v.volumeInfo.language && v.volumeInfo.language !== "en")).slice(0, 5).forEach(v => out.results.push(bkFromGB(v, isbn)));
       if (out.results.length) break;
     }
   } catch (e) { out.note += "Google Books could not be reached either (" + ((e && e.message) || "error") + ")."; if (olErr) out.failed = true; }
