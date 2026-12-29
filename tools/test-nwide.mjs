@@ -81,4 +81,15 @@ t('weekly and yearly generation', () => {
   assert.deepEqual(genOccurrences({ frequency: 'yearly', anchorDate: '2025-11-17' }, '2026-01-01', '2027-12-31'), ['2026-11-17', '2027-11-17']);
   assert.deepEqual(genOccurrences({ frequency: 'monthly', anchorDate: '2026-01-31' }, '2026-02-01', '2026-03-31'), ['2026-02-28', '2026-03-31']);
 });
+t('v1.2 Direct Debit wording is a payment and matches exactly', () => {
+  const p = parseNationwide('Payment from your account', '', '£444.83 has been paid to TOYOTA FIN SERV by Direct Debit from your account ending 9500');
+  assert.equal(p.status, 'ok'); assert.equal(p.amount, 444.83); assert.equal(p.payee, 'TOYOTA FIN SERV');
+  const p2 = parseNationwide('', '', 'Payment from your account £32.00 has been paid to EE LIMITED by Direct Debit from your account ending 9500');
+  assert.equal(p2.status, 'ok'); assert.equal(p2.payee, 'EE LIMITED');
+  const rec = [R('t', 'Toyota Finance', 444.83, '2026-07-28', { weekendShift: 'after' }), R('ee', 'EE Pete/Lex Sim', 32, '2026-07-29', { weekendShift: 'after' }), R('bb', 'EE BB', 43.99, '2026-07-18', { weekendShift: 'after' })];
+  const c = dueCandidates('2026-12-29', rec, [], []);
+  assert.equal(matchPayment(p.amount, p.payee, c, []).confidence, 'exact');
+  const m2 = matchPayment(p2.amount, p2.payee, c, []); assert.equal(m2.confidence, 'exact'); assert.equal(m2.pick.name, 'EE Pete/Lex Sim');
+  assert.equal(parseNationwide('', '', 'Payment from your account £5.00 has been returned to X on your account ending 9500').status, 'other');
+});
 console.log(n + ' tests passed');

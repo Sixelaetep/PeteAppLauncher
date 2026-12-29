@@ -11,7 +11,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F4F0E6" id="metaThemeColor">
-<title>Money v3.169</title>
+<title>Money v3.170</title>
 <link rel="stylesheet" href="fonts/pal-fonts.css?v=1.1.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23f4f6f8'/><text x='16' y='23' font-family='system-ui,sans-serif' font-weight='700' font-size='18' fill='%235a8a00' text-anchor='middle'>£</text></svg>">
 <style>
@@ -1044,7 +1044,7 @@ html.pal-rail-min .logo{display:flex;justify-content:center}.logo{display:flex;a
     <div class="header">
       <div class="logo">
         <span class="logo-icon" aria-hidden="true">£</span>
-        <div><div>Money</div><div class="logo-ver">v3.169</div></div>
+        <div><div>Money</div><div class="logo-ver">v3.170</div></div>
       </div>
       <div class="badge state-local" id="sync-badge" role="button" aria-label="Sync status and backup" onclick="openSyncDrawer()" title="Sync status / Sync &amp; Backup"><span class="badge-dot"></span><span id="sync-badge-label">Local</span></div>
     </div>
@@ -1612,11 +1612,11 @@ html.pal-rail-min .logo{display:flex;justify-content:center}.logo{display:flex;a
 
 <div id="toast"></div>
 
-<script src="pal-shared.js?v=3.169"></script>
+<script src="pal-shared.js?v=3.170"></script>
 <script>try{PalRail.init({logo:'.logo',tile:'budget',mark:'.logo-icon',app:'budget',bottom:['#sync-badge','#tab-settings']});}catch(e){}</script>
 <script>
 /* v3.133 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='3.169';
+var PAL_APP_VERSION='3.170';
 /* v3.152 (ON--123): Nationwide bank alerts reconcile Bills. The pal-curve-ingest function saves each alert as a billsmatch_<id> record (never a transaction); exact matches are marked paid here on the next sync, the rest wait in a "Check bank payments" box on Bills. Confirmed payees are remembered (billsalias_). Display and new record kinds only; older versions ignore them. Also: the first-run setup card shows £ instead of the coin. */
 /* v3.151 (ON--122): payments added automatically from Curve carry auto:'curve' and show a Curve tag (Spending list, Bills Upcoming) until ticked off or edited. Display only; older versions ignore the field. */
 /* v3.150 (ON--121): the hero's this-week block is a vertical bar: Food against its budget, Travel and Other spent this week. Display only. */
@@ -8139,7 +8139,7 @@ async function syncUpsertBankMatch(m) {
 }
 function bankSaveMatch(m, fields) { Object.assign(m, fields, { updated_at:new Date().toISOString() }); syncUpsertBankMatch(m); }
 // Settles one due bill with the payment m. The bill is cleared at the amount actually paid and the date it left the account.
-function bankClear(m, p, learn) {
+function bankClear(m, p, learn, updateAmt) {
   if (!bankStillDue(p)) return false;
   const amt = Math.round(Number(m.amount)*100)/100;
   if (p.kind==='recurring') {
@@ -8152,6 +8152,8 @@ function bankClear(m, p, learn) {
       syncUpsertBillsOverride(rec);
     }
     quickClearUncleared('recurring', p.recurringId, p.schedDate, 'nwide');
+    // v3.170: "also update the bill from now on" changes the regular amount (later occurrences), not just this one.
+    if (updateAmt && bankCents(item.amount)!==bankCents(amt)) { item.amount = amt; item.updated_at = new Date().toISOString(); save(true); syncUpsertBillsRecur(item); }
   } else {
     const t = bills.tx.find(x=>x.id===p.txId && !x._deleted);
     if (bankCents(t.amount)!==bankCents(amt)) t.amount = amt;
@@ -8175,11 +8177,23 @@ function applyBankMatches() {
   });
   if (n) { addSyncLog(`Marked ${n} bill(s) paid from Nationwide alerts`,'ok'); toast(n===1 ? 'A bill was marked paid from your bank alert' : n+' bills were marked paid from your bank alerts'); }
 }
+// v3.170: Direct Debit wording used to be filed as "other alert" with no amount or payee. Read them from the alert text so they can be matched by hand.
+function bankOtherInfo(m) {
+  if (m.kind!=='other') return null;
+  if (m.amount>0 && m.payee) return { amount:Number(m.amount), payee:m.payee };
+  const t = String(m.text||'').replace(/\s+/g,' ');
+  const a = t.match(/£\s*([\d,]+(?:\.\d{1,2})?)\s+has been (?:paid|spent)/i), q = t.match(/has been (?:paid to|spent (?:with|at|to))\s+(.+?)(?:\s+by\s+[a-z ]{3,30}?)?\s+(?:from|on) your account/i);
+  if (!a || !q) return null;
+  const amount = Math.round(parseFloat(a[1].replace(/,/g,''))*100)/100;
+  return amount>0 ? { amount, payee:q[1].trim() } : null;
+}
 function bankCandLabel(c) { return `${c.name} · due ${fmtShort(new Date(c.date+'T00:00:00'))} · £${Number(c.amount).toFixed(2)}`; }
 function bankReviewHtml(fc) {
   const list = (bankMatches||[]).filter(m=>!m._deleted && m.status==='pending' && m.confidence==='review');
   const rules = (bankIgnores||[]).filter(r=>!r._deleted);
-  if (!list.length && !rules.length) return '';
+  const _dl = Date.now()-14*86400000;
+  const dism = (bankMatches||[]).filter(m=>!m._deleted && m.status==='dismissed' && (Date.parse(m.updated_at||m.created_at||'')||0)>=_dl);
+  if (!list.length && !rules.length && !dism.length) return '';
   const _lim = iso(new Date(Date.now()+35*86400000));
   const opts = ((fc && fc.items) || []).filter(it=>it.type!=='income' && it.date<=_lim).map(it => {
     const v = it.kind==='recurring' ? 'r~'+it.recurringId+'~'+it.schedDate : 't~'+it.txId;
@@ -8187,9 +8201,12 @@ function bankReviewHtml(fc) {
   }).join('');
   const rows = list.map(m => {
     const idq = esc(m.id);
+    const _inf = bankOtherInfo(m) || (m.amount>0 ? { amount:Number(m.amount), payee:m.payee } : null);
+    const _sel = opts ? `<div style="display:flex;gap:6px;margin-top:6px"><select id="bank-sel-${idq}" style="flex:1;min-width:0"><option value="">Match to a bill…</option>${opts}</select><button class="btn btn-ghost" onclick="bankReviewOther('${idq}')">Match</button></div>` : '';
+    const _upd = _inf ? `<label class="ledger-date" style="display:flex;gap:6px;align-items:center;margin-top:6px;white-space:normal"><input type="checkbox" id="bank-upd-${idq}"> If the amount differs, also update the bill to £${_inf.amount.toFixed(2)} from now on</label>` : '';
     if (m.kind==='other') {
-      return `<div class="ledger-row" style="display:block;cursor:default"><div class="ledger-name">Nationwide alert</div>
-        <div class="ledger-date" style="white-space:normal">${esc(m.text||'')}</div><div class="ledger-date">${fmtFull(new Date(m.date+'T00:00:00'))}</div>
+      return `<div class="ledger-row" style="display:block;cursor:default"><div class="ledger-name">${_inf?'£'+_inf.amount.toFixed(2)+' · '+esc(_inf.payee):'Nationwide alert'}</div>
+        <div class="ledger-date" style="white-space:normal">${esc(m.text||'')}</div><div class="ledger-date">${fmtFull(new Date(m.date+'T00:00:00'))}</div>${_inf?_sel+_upd:''}
         <button class="btn btn-ghost btn-full" style="margin-top:6px" onclick="bankReviewIgnore('${idq}')">Ignore alerts like this</button>
         <button class="btn btn-ghost btn-full" style="margin-top:6px;color:var(--ink3)" onclick="bankReviewDismiss('${idq}')">Dismiss this one</button></div>`;
     }
@@ -8197,24 +8214,28 @@ function bankReviewHtml(fc) {
     const btns = cands.map((c,i) => `<button class="btn btn-ghost btn-full" style="margin-top:6px;text-align:left" onclick="bankReviewPick('${idq}',${i})">${i===0&&m.pick?'Match: ':''}${esc(bankCandLabel(c))}</button>`).join('');
     const sel = opts ? `<div style="display:flex;gap:6px;margin-top:6px"><select id="bank-sel-${idq}" style="flex:1;min-width:0"><option value="">Another bill…</option>${opts}</select><button class="btn btn-ghost" onclick="bankReviewOther('${idq}')">Match</button></div>` : '';
     return `<div class="ledger-row" style="display:block;cursor:default"><div class="ledger-name">£${Number(m.amount).toFixed(2)} · ${esc(m.payee)}</div>
-      <div class="ledger-date">Paid ${fmtFull(new Date(m.date+'T00:00:00'))} · ${esc(m.reason||'please check')}</div>${btns}${sel}
+      <div class="ledger-date">Paid ${fmtFull(new Date(m.date+'T00:00:00'))} · ${esc(m.reason||'please check')}</div>${btns}${sel}${_upd}
       <button class="btn btn-ghost btn-full" style="margin-top:6px;color:var(--ink3)" onclick="bankReviewDismiss('${idq}')">Not a bill — dismiss this one</button>
       <button class="btn btn-ghost btn-full" style="margin-top:6px;color:var(--ink3)" onclick="bankReviewIgnore('${idq}')">Always ignore this payee</button></div>`;
   }).join('');
   const ruleHtml = rules.length ? `<details style="margin-top:8px"><summary class="ledger-date" style="cursor:pointer">Ignored bank alerts (${rules.length})</summary>${rules.map(r => `<div class="ledger-row" style="min-height:0;cursor:default"><div class="ledger-body"><div class="ledger-date" style="white-space:normal">${esc(r.sample||r.key)}</div></div><button class="tx-del" aria-label="Stop ignoring" onclick="bankUnignore('${esc(r.id)}')">✕</button></div>`).join('')}</details>` : '';
-  return `<div class="bank-review" style="margin:0 0 14px">${list.length?`<div class="ledger-section-label" style="margin:0 0 6px">Check bank payments (${list.length})</div>${rows}`:''}${ruleHtml}</div>`;
+  const dismHtml = dism.length ? `<details style="margin-top:8px"><summary class="ledger-date" style="cursor:pointer">Recently dismissed (${dism.length})</summary>${dism.map(m => { const i = bankOtherInfo(m); return `<div class="ledger-row" style="min-height:0;cursor:default"><div class="ledger-body"><div class="ledger-date" style="white-space:normal">${i ? '£'+i.amount.toFixed(2)+' · '+esc(i.payee) : (m.amount ? '£'+Number(m.amount).toFixed(2)+' · '+esc(m.payee||'') : esc(String(m.text||'').slice(0,100)))} · ${fmtShort(new Date(m.date+'T00:00:00'))}</div></div><button class="btn btn-ghost" onclick="bankRestore('${esc(m.id)}')">Restore</button></div>`; }).join('')}</details>` : '';
+  return `<div class="bank-review" style="margin:0 0 14px">${list.length?`<div class="ledger-section-label" style="margin:0 0 6px">Check bank payments (${list.length})</div>${rows}`:''}${ruleHtml}${dismHtml}</div>`;
 }
+function bankRestore(id) { const m = (bankMatches||[]).find(x=>x.id===id && !x._deleted && x.status==='dismissed'); if (!m) return; bankSaveMatch(m, { status:'pending' }); renderBillsLedger(); toast('Back in Check bank payments'); }
 function bankFindMatch(id) { return (bankMatches||[]).find(m=>m.id===id && !m._deleted && m.status==='pending'); }
 function bankReviewCands(m) {
   return (m.pick && bankStillDue(m.pick) ? [m.pick] : []).concat((m.candidates||[]).filter(c => bankStillDue(c) && !(m.pick && c.recurringId===m.pick.recurringId && c.schedDate===m.pick.schedDate && c.txId===m.pick.txId))).slice(0,3);
 }
 async function bankReviewApply(m, p) {
+  const _inf = bankOtherInfo(m); if (_inf) { m.amount = _inf.amount; m.payee = _inf.payee; }
+  const _cb = document.getElementById('bank-upd-'+m.id), updateAmt = !!(_cb && _cb.checked);
   if (!bankStillDue(p)) { toast('That bill is already settled'); renderBillsLedger(); return; }
   let due = null;
   if (p.kind==='recurring') { const it = bills.recurring.find(r=>r.id===p.recurringId); const ov = findOverride(p.recurringId, p.schedDate); due = ov ? ov.amount : it.amount; }
   else { const t = bills.tx.find(x=>x.id===p.txId); due = t && t.amount; }
   if (due!=null && bankCents(due)!==bankCents(m.amount) && !(await obConfirm(`Clear at £${Number(m.amount).toFixed(2)}?`, `The bill is £${Number(due).toFixed(2)} but £${Number(m.amount).toFixed(2)} left your account. It will be cleared at the amount paid.`, { okLabel:'Clear it' }))) return;
-  if (bankClear(m, p, true)) { toast('Bill marked paid'); renderBillsLedger(); } else toast('Could not match that bill');
+  if (bankClear(m, p, true, updateAmt)) { toast(updateAmt ? 'Bill marked paid and updated' : 'Bill marked paid'); renderBillsLedger(); } else toast('Could not match that bill');
 }
 function bankReviewPick(id, i) { const m = bankFindMatch(id); if (!m) return; const p = bankReviewCands(m)[i]; if (p) bankReviewApply(m, p); }
 function bankReviewOther(id) {

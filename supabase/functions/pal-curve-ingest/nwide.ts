@@ -25,6 +25,13 @@ export function parseNationwide(title = '', subtitle = '', body = '', billsAccou
     const payee = m[2].trim();
     if (isFinite(amount) && amount > 0 && payee) return { status: 'ok', amount, payee, account: acc[1], text };
   }
+  // v1.2: Direct Debit / standing order wording: "Payment from your account £444.83 has been paid to TOYOTA FIN SERV by Direct Debit from your account ending 9500"
+  const d = text.match(/£\s*([\d,]+(?:\.\d{1,2})?)\s+has been paid\s+to\s+(.+?)(?:\s+by\s+[a-z ]{3,30}?)?\s+from your account\s+ending/i);
+  if (d && acc) {
+    const amount = Math.round(parseFloat(d[1].replace(/,/g, '')) * 100) / 100;
+    const payee = d[2].trim();
+    if (isFinite(amount) && amount > 0 && payee) return { status: 'ok', amount, payee, account: acc[1], text };
+  }
   return { status: 'other', reason: 'other alert', account: acc ? acc[1] : '', text };
 }
 
