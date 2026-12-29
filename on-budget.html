@@ -11,7 +11,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F4F0E6" id="metaThemeColor">
-<title>Money v3.173</title>
+<title>Money v3.174</title>
 <link rel="stylesheet" href="fonts/pal-fonts.css?v=1.1.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23f4f6f8'/><text x='16' y='23' font-family='system-ui,sans-serif' font-weight='700' font-size='18' fill='%235a8a00' text-anchor='middle'>£</text></svg>">
 <style>
@@ -1044,7 +1044,7 @@ html.pal-rail-min .logo{display:flex;justify-content:center}.logo{display:flex;a
     <div class="header">
       <div class="logo">
         <span class="logo-icon" aria-hidden="true">£</span>
-        <div><div>Money</div><div class="logo-ver">v3.173</div></div>
+        <div><div>Money</div><div class="logo-ver">v3.174</div></div>
       </div>
       <div class="badge state-local" id="sync-badge" role="button" aria-label="Sync status and backup" onclick="openSyncDrawer()" title="Sync status / Sync &amp; Backup"><span class="badge-dot"></span><span id="sync-badge-label">Local</span></div>
     </div>
@@ -1635,11 +1635,11 @@ html.pal-rail-min .logo{display:flex;justify-content:center}.logo{display:flex;a
 @media (min-width:700px) and (max-width:1099.98px){.dash-main>.pd-card{grid-column:1/-1;order:0}}
 @media (max-width:699.98px){.dash-grid .dash-main>[data-sec="plan"],.dash-grid .dash-main>.pd-card{order:6}}
 </style>
-<script src="pal-shared.js?v=3.173"></script>
+<script src="pal-shared.js?v=3.174"></script>
 <script>try{PalRail.init({logo:'.logo',tile:'budget',mark:'.logo-icon',app:'budget',bottom:['#sync-badge','#tab-settings']});}catch(e){}</script>
 <script>
 /* v3.133 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='3.173';
+var PAL_APP_VERSION='3.174';
 /* v3.152 (ON--123): Nationwide bank alerts reconcile Bills. The pal-curve-ingest function saves each alert as a billsmatch_<id> record (never a transaction); exact matches are marked paid here on the next sync, the rest wait in a "Check bank payments" box on Bills. Confirmed payees are remembered (billsalias_). Display and new record kinds only; older versions ignore them. Also: the first-run setup card shows £ instead of the coin. */
 /* v3.151 (ON--122): payments added automatically from Curve carry auto:'curve' and show a Curve tag (Spending list, Bills Upcoming) until ticked off or edited. Display only; older versions ignore the field. */
 /* v3.150 (ON--121): the hero's this-week block is a vertical bar: Food against its budget, Travel and Other spent this week. Display only. */
@@ -6360,6 +6360,30 @@ function renderManageLabels() {
     `<span class="manage-label-chip">${esc(l.name)}<select class="manage-label-cat" data-label="${esc(l.name)}" aria-label="Usual category for ${esc(l.name)}">${opt('','Not set',l.category)}${opt('weekly','🛒 Food',l.category)}${opt('travel','🚗 Travel',l.category)}${opt('other','📦 Other',l.category)}</select><button type="button" data-label="${esc(l.name)}" aria-label="Delete label ${esc(l.name)}">✕</button></span>`
   ).join(''));
 }
+// v3.174 (ON--132): a category corrected on a payment teaches the shop, but only when the shop has no usual category yet or is on Other
+// (Other is the fallback guess); a switch between Food and Travel stays a deliberate choice in the shop list. Then other uncleared
+// automatic (Curve) payments from the same shop in this pay cycle follow. Returns true when it showed its own toast.
+function learnShopCategory(label, cat) {
+  if (cat !== 'weekly' && cat !== 'travel') return false;
+  const id = ftLabelId(label), item = ftLabels.items.find(l => l.id === id && !l._deleted);
+  if (!item || (item.category && item.category !== 'other') || item.category === cat) return false;
+  item.category = cat; item.updated_at = new Date().toISOString();
+  save(true); syncUpsertFtLabel(item);
+  const n = resortWaitingShopRows(id, cat);
+  toast(`${item.name} now goes to ${cat==='weekly'?'Food':'Travel'}${n?` · ${n} waiting payment${n===1?'':'s'} moved`:''}`);
+  return true;
+}
+// Uncleared automatic (Curve) rows whose category was never set by hand, of this shop in the current pay cycle take the new category.
+function resortWaitingShopRows(labelId, cat) {
+  const m = months[curKey()]; if (!m) return 0;
+  const now = new Date().toISOString(), moved = [];
+  (m.transactions||[]).forEach(t => {
+    if (t._deleted || t.catByHand || (t.auto !== 'curve' && !/^cv/.test(t.id||'')) || t.cleared !== false || t.type === 'income' || !t.label || ftLabelId(t.label) !== labelId || t.category === cat) return;
+    t.category = cat; t.updated_at = now; moved.push(t);
+  });
+  if (moved.length) { save(true); renderDash(); moved.forEach(t => syncUpsertTx(curKey(), t)); }
+  return moved.length;
+}
 function setFtLabelCategory(name, cat) {
   const item = ftLabels.items.find(l=>l.name===name && !l._deleted);
   if (!item) return;
@@ -6367,7 +6391,8 @@ function setFtLabelCategory(name, cat) {
   item.updated_at = new Date().toISOString();
   save(true);
   syncUpsertFtLabel(item);
-  toast(cat ? 'Usual category saved' : 'Usual category cleared');
+  const _mv = (cat === 'weekly' || cat === 'travel' || cat === 'other') ? resortWaitingShopRows(item.id, cat) : 0; // v3.174
+  toast(cat ? 'Usual category saved' + (_mv ? ` · ${_mv} waiting payment${_mv===1?'':'s'} moved` : '') : 'Usual category cleared');
 }
 // ── ON--090: merge a duplicate shop into another ─────────────────
 function mergeShopTxCount(fromId) {
@@ -6456,7 +6481,9 @@ function saveSpend() {
   }
   const touchesBudgetDate = !_editCtx || _editCtx.mk === curKey();
 
-  if (label) touchFtLabel(label, (!isIncome && !_editCtx && !_ftLearnOff) ? _cat : null);
+  // v3.174 (ON--132): an edit no longer counts as another use of the shop (it only creates one that is missing); category learning on edits is below.
+  if (label && (!_editCtx || !ftLabels.items.some(l => l.id === ftLabelId(label) && !l._deleted))) touchFtLabel(label, (!isIncome && !_editCtx && !_ftLearnOff) ? _cat : null);
+  const _prevCat = _editCtx ? ((months[_editCtx.mk]?.transactions||[]).find(x=>x.id===_editCtx.id)||{}).category : null;
 
   if (_editCtx) {
     // Editing in place — Food & Travel's pot is always derived fresh
@@ -6478,9 +6505,11 @@ function saveSpend() {
       else delete m.transactions[idx].budgetDate;
     }
     const entry = m.transactions[idx];
+    if (!isIncome && _cat !== _prevCat) entry.catByHand = true; // v3.174: a category set by hand is never moved by a shop re-sort
     save(true); closeSheet(); renderDash();
     syncUpsertTx(mk, entry);
-    toast(`${emoji} Transaction updated ✓`);
+    const _learned = (!isIncome && label && _cat !== _prevCat) ? learnShopCategory(label, _cat) : false;
+    if (!_learned) toast(`${emoji} Transaction updated ✓`);
     return;
   }
 

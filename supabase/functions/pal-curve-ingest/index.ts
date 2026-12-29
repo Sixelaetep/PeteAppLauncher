@@ -1,7 +1,7 @@
 // pal-curve-ingest: adds a Curve card payment to On Budget.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
-import { parseNotification, matchLabel, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
+import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
 import { isNationwideText, parseNationwide, dueCandidates, matchPayment, matchId, buildMatchRecord, buildOtherRecord, ignoreKey, addDays, WINDOW_BACK } from './nwide.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
@@ -48,7 +48,15 @@ Deno.serve(async (req) => {
     const date = londonDate(now);
     const id = await dedupeId(date, p.amount, p.merchant!, now);
     const labelsRaw = await rest(`${T}?user_id=eq.${USER}&record_key=like.ftlabel_*&select=data`) as { data: { name: string; category: string; _deleted?: boolean } }[];
-    const m = matchLabel(p.merchant!, labelsRaw.map(r => r.data).filter(d => d && !d._deleted));
+    let m: { label: string; category: string } = matchLabel(p.merchant!, labelsRaw.map(r => r.data).filter(d => d && !d._deleted));
+    // v1.3: no usual category saved for this shop: fall back on how earlier spending with the same label was categorised.
+    if (p.card.target === 'spending' && (m as { from?: string }).from === 'none') {
+      try {
+        const hist = await rest(`${T}?user_id=eq.${USER}&record_key=like.tx_*&order=updated_at.desc&limit=1500&select=data`) as { data: { label?: string; category?: string; type?: string; _deleted?: boolean } }[];
+        const h = historyCategory(p.merchant!, hist.map(r => r.data).filter(Boolean));
+        if (h) m = h;
+      } catch (e) { console.error('curve ingest: history lookup failed', String(e)); }
+    }
     let monthKey = '';
     if (p.card.target === 'spending') {
       const s = await rest(`${T}?user_id=eq.${USER}&record_key=eq.__settings__&select=data`) as { data: { payinDay?: number; payinOverrides?: Record<string, string> } }[];

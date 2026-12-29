@@ -39,19 +39,44 @@ export function parseNotification(title = '', subtitle = '', body = ''): Parsed 
 export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9&]/g, '');
 
 // Longest matching ftlabel name wins; unmatched merchants keep Curve's wording and go to Other.
+// v1.3: a label with no usual category no longer blocks the lookup, and a saved name that is a longer form of the
+// merchant ("tescoextra" for "tesco") also matches (both sides at least 4 characters).
 export function matchLabel(merchant: string, labels: { name: string; category: string }[]) {
   let n = norm(merchant);
   for (const k of Object.keys(ALIASES)) if (n.startsWith(k)) n = norm(ALIASES[k]) + n.slice(k.length);
+  const ok = (l: { category: string }) => ['weekly', 'travel', 'other'].includes(l.category);
   let best: { name: string; category: string } | null = null;
   for (const l of labels) {
     const ln = norm(l.name || '');
     if (ln.length < 3 || ln === 'test') continue;
-    if (n === ln || n.startsWith(ln) || n.includes(ln)) {
-      if (!best || ln.length > norm(best.name).length) best = l;
-    }
+    const hit = n === ln || n.startsWith(ln) || n.includes(ln) || (n.length >= 4 && ln.length >= 4 && ln.includes(n));
+    if (hit && ok(l) && (!best || ln.length > norm(best.name).length)) best = l;
   }
-  if (best && ['weekly', 'travel', 'other'].includes(best.category)) return { label: best.name, category: best.category };
-  return { label: merchant, category: 'other' };
+  if (best) return { label: best.name, category: best.category, from: 'label' as const };
+  return { label: merchant, category: 'other', from: 'none' as const };
+}
+
+// v1.3: when no shop in the list has a usual category for this merchant, use how Pete has categorised it before:
+// the most common category among his earlier spending rows for the same shop (at least 2 rows, and at least 60% agree).
+// rows = the `data` of earlier tx_ records. Returns null when there is no clear answer.
+export function historyCategory(merchant: string, rows: { label?: string | null; category?: string | null; type?: string; _deleted?: boolean }[]) {
+  let n = norm(merchant);
+  for (const k of Object.keys(ALIASES)) if (n.startsWith(k)) n = norm(ALIASES[k]) + n.slice(k.length);
+  if (n.length < 3) return null;
+  const counts: Record<string, number> = {}; const names: Record<string, number> = {};
+  let total = 0;
+  for (const r of rows) {
+    if (!r || r._deleted || r.type === 'income' || !r.label || !['weekly', 'travel', 'other'].includes(r.category || '')) continue;
+    const ln = norm(r.label);
+    if (ln.length < 3 || !(ln === n || n.startsWith(ln) || n.includes(ln))) continue;
+    counts[r.category!] = (counts[r.category!] || 0) + 1; total++;
+    names[r.label] = (names[r.label] || 0) + 1;
+  }
+  if (total < 2) return null;
+  const top = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+  if (counts[top] / total < 0.6) return null;
+  const label = Object.keys(names).sort((a, b) => names[b] - names[a])[0];
+  return { label, category: top };
 }
 
 // Mirrors On Budget's payinDate / cycleKeyForDate (v3.150): the pay cycle is keyed by the month of the pay-in date on or before the date.
