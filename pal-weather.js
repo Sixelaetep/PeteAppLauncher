@@ -1,5 +1,5 @@
 /**
- * pal-weather.js v1.0 — Glasgow weather for the suite (PeteCal Dashboard, launcher Home).
+ * pal-weather.js v1.1 — Glasgow weather for the suite (PeteCal Dashboard, launcher Home).
  * Source: Open-Meteo (free, no key, no account). Display only: nothing is saved to Supabase or backups.
  * One small cache in localStorage ('pal_wx_v1', same for every app on this origin), refreshed when older than 60 minutes.
  * Offline or a failed request: the last cached reading is used (marked stale); with none, callers get null and show nothing.
@@ -49,5 +49,5 @@
     }
     inflight.then(function (d) { if (d) cb(d); else if (!cached) cb(null); });
   }
-  window.PalWeather = { VERSION: '1.0', load: load, icon: icon, word: word };
+  window.PalWeather = { VERSION: '1.1', load: load, icon: icon, word: word };
 })();
