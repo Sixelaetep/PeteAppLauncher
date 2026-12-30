@@ -85,4 +85,19 @@ t('an older cleared payment of the same amount at the same shop does not hide a 
   const r = matchCleared([{ date: '2026-12-27', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' }], rs);
   assert.equal(r[0].result, 'exact'); assert.equal(r[0].pick.txId, 'n1');
 });
+t('payment received (money in) matches the transfer from Bills', () => {
+  const txt = 'Cleared Spending Transactions\nThursday 24 Dec\nPAYMENT RECEIVED -\nTHANKYOU\n+£100.00 \u203a\nAmazon\n-£4.44 >';
+  const lines = parseClearedList(txt, today).lines; assert.equal(lines[0].income, true);
+  const rs = [{ mk: '2026-12', id: 'xf_1', date: '2026-12-24', label: 'Spend', amount: 100, type: 'transfer', cleared: false }, R('a', '2026-12-24', 'Amazon', 4.44)];
+  const r = matchCleared(lines, rs); assert.equal(r.find(x => x.income).result, 'exact'); assert.equal(r.find(x => x.income).pick.txId, 'xf_1'); assert.equal(r.find(x => !x.income).pick.txId, 'a');
+  // an outgoing line never picks the transfer
+  assert.equal(matchCleared([{ date: '2026-12-24', amount: 100, income: false, names: ['X'], name: 'X' }], rs)[0].result, 'review');
+});
+t('a lookalike cleared from an earlier list explains the line; one cleared by hand asks', () => {
+  const base = [R('x', '2026-12-27', 'Amazon', 0.99, true, { clearedBy: 'bank' }), R('y', '2026-12-27', 'Amazon', 0.99)];
+  const one = { date: '2026-12-27', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' };
+  assert.equal(matchCleared([one], base)[0].result, 'already');
+  assert.equal(matchCleared([one, one], base)[1].result, 'exact');
+  assert.equal(matchCleared([one], [{ ...base[0], clearedBy: undefined }, base[1]])[0].result, 'review');
+});
 console.log(n + ' passed');

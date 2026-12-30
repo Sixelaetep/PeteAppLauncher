@@ -58,7 +58,7 @@ export function parseClearedList(text: string, today: string): { lines: Line[]; 
   return { lines, skippedPending, unread };
 }
 
-export interface Row { mk: string; id: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; category?: string | null; _deleted?: boolean }
+export interface Row { mk: string; id: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; clearedBy?: string; category?: string | null; _deleted?: boolean }
 export interface Cand { mk: string; txId: string; label: string; date: string; amount: number }
 export interface Result { date: string; amount: number; name: string; income?: boolean; result: 'exact' | 'review' | 'already'; reason: string; pick?: Cand | null; candidates?: Cand[] }
 
@@ -81,16 +81,15 @@ export function nameFits(names: string[], label?: string): boolean {
 const cand = (r: Row): Cand => ({ mk: r.mk, txId: r.id, label: r.label || '', date: r.date, amount: r.amount });
 
 export function matchCleared(lines: Line[], rows: Row[]): Result[] {
-  const live = rows.filter(r => !r._deleted && r.type !== 'transfer');
+  const live = rows.filter(r => !r._deleted);
   const used = new Set<string>();
   const key = (r: Row) => r.mk + '|' + r.id;
   const out: Result[] = [];
   const gk = (L: Line) => L.date + '|' + cents(L.amount) + '|' + (L.income ? 'i' : 'o');
   const left: Record<string, number> = {}; for (const L of lines) left[gk(L)] = (left[gk(L)] || 0) + 1;
   for (const L of lines.slice().sort((a, b) => a.date.localeCompare(b.date))) {
-    const want = L.income ? 'income' : 'outgoing';
     const from = addDays(L.date, -WIN_BACK), to = addDays(L.date, WIN_FWD);
-    const inWinAny = (r: Row) => r.date >= from && r.date <= to && (r.type || 'outgoing') === want;
+    const inWinAny = (r: Row) => r.date >= from && r.date <= to && (L.income ? (r.type === 'income' || r.type === 'transfer') : (r.type || 'outgoing') === 'outgoing'); // v1.4.5: money into the card ("Payment received") matches income rows and the transfer from Bills
     const inWin = (r: Row) => inWinAny(r) && !used.has(key(r));
     const base = { date: L.date, amount: L.amount, name: L.name, income: L.income || undefined };
     // Match what needs clearing first. Only when an already-cleared payment of the same amount sits next to it (so the line could be either)
@@ -101,6 +100,7 @@ export function matchCleared(lines: Line[], rows: Row[]): Result[] {
     const earliest = (xs: Row[]) => xs.slice().sort((a, b) => a.date.localeCompare(b.date))[0];
     if (same.length === 0 && clr.length) { used.add(key(clr[0])); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; }
     if (same.length && clr.length) {
+      if (clr.length >= rem && clr.filter(r => r.clearedBy === 'bank').length >= rem) { used.add(key(clr[0])); out.push({ ...base, result: 'already', reason: 'already cleared from an earlier list' }); continue; }
       if (clr.length >= rem) { out.push({ ...base, result: 'review', reason: 'a payment of this amount is already cleared and another is still waiting, so this could be either', pick: null, candidates: same.slice(0, 4).map(cand) }); continue; }
       used.add(key(clr[0])); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; // the later lines of this group take the waiting ones
     }

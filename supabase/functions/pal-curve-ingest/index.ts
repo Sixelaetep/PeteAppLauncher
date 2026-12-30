@@ -1,4 +1,4 @@
-// pal-curve-ingest (v1.4.4): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
+// pal-curve-ingest (v1.4.5): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
@@ -128,7 +128,7 @@ async function clearedList(text: string) {
     console.log('cleared list: read', lines.length, 'lines, unread', unread.length, JSON.stringify(text.slice(0, 1200)));
     if (!lines.length) { console.error('cleared list: no lines read from', JSON.stringify(text.slice(0, 300))); return json({ status: 'unrecognised', skippedPending }, 400); }
     const from = addDaysC(today, -75);
-    const raw = await rest(`${T}?user_id=eq.${USER}&record_key=like.tx_*&order=updated_at.desc&limit=1500&select=data`) as { data: { id: string; monthKey?: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; category?: string | null; _deleted?: boolean } }[];
+    const raw = await rest(`${T}?user_id=eq.${USER}&record_key=like.tx_*&order=updated_at.desc&limit=1500&select=data`) as { data: { id: string; monthKey?: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; clearedBy?: string; category?: string | null; _deleted?: boolean } }[];
     const rows = raw.map(r => r.data).filter(d => d && d.id && d.monthKey && d.date >= from).map(d => ({ ...d, mk: d.monthKey! }));
     const results = matchCleared(lines, rows);
     const count = (k: string) => results.filter(r => r.result === k).length;
