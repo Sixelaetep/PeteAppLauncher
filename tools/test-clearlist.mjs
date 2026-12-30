@@ -62,11 +62,15 @@ t('overlapping photos: the duplicate line is not cleared twice', () => {
   assert.equal(r.filter(x => x.name === 'Q-Park' && x.result === 'already').length, 1);
 });
 t('outside the date window is not matched', () => assert.equal(matchCleared([{ date: '2026-12-10', amount: 19.5, income: false, names: ['Q-Park'], name: 'Q-Park' }], rows)[0].result, 'review'));
-t('a payment cleared earlier does not clear a different row with the same amount', () => {
+t('cleared lookalike plus a waiting payment: one line goes to review, two lines place both', () => {
   const rs = [R('x', '2026-12-28', 'Amazon', 0.99, true), R('y', '2026-12-28', 'Amazon', 0.99)];
   const one = { date: '2026-12-28', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' };
-  assert.equal(matchCleared([one], rs)[0].result, 'already');
+  const r1 = matchCleared([one], rs); assert.equal(r1[0].result, 'review'); assert.equal(r1[0].candidates[0].txId, 'y');
   const two = matchCleared([one, one], rs); assert.deepEqual(two.map(x => x.result), ['already', 'exact']); assert.equal(two[1].pick.txId, 'y');
+});
+t('a waiting payment with no cleared lookalike clears straight away', () => {
+  const rs = [R('x', '2026-12-20', 'Amazon', 0.99, true), R('y', '2026-12-28', 'Amazon', 0.99)];
+  const r = matchCleared([{ date: '2026-12-28', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' }], rs); assert.equal(r[0].result, 'exact'); assert.equal(r[0].pick.txId, 'y');
 });
 t('chevron misread, glued or on the same line', () => {
   const txt = 'Cleared Spending Transactions\nMonday 28 Dec\nQ-Park\n-£19.50 >\nRingGo Parking\n-£14.70 )\nCineworld -£25.98 S\nPasteis Uk Lt - PayPal\n-£4.90\u203a\nJust Eat\n-£26.41 \u00bb\nSunday 27 Dec\nAmazon\n-£0.99 >';

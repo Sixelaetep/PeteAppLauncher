@@ -85,17 +85,25 @@ export function matchCleared(lines: Line[], rows: Row[]): Result[] {
   const used = new Set<string>();
   const key = (r: Row) => r.mk + '|' + r.id;
   const out: Result[] = [];
+  const gk = (L: Line) => L.date + '|' + cents(L.amount) + '|' + (L.income ? 'i' : 'o');
+  const left: Record<string, number> = {}; for (const L of lines) left[gk(L)] = (left[gk(L)] || 0) + 1;
   for (const L of lines.slice().sort((a, b) => a.date.localeCompare(b.date))) {
     const want = L.income ? 'income' : 'outgoing';
     const from = addDays(L.date, -WIN_BACK), to = addDays(L.date, WIN_FWD);
     const inWinAny = (r: Row) => r.date >= from && r.date <= to && (r.type || 'outgoing') === want;
     const inWin = (r: Row) => inWinAny(r) && !used.has(key(r));
     const base = { date: L.date, amount: L.amount, name: L.name, income: L.income || undefined };
-    // Already-cleared rows come first (only ones dated within a few days of the line, so an older payment of the same amount at the same shop does not hide it): a screenshot that shows a payment cleared earlier must not clear a different uncleared row with the same amount.
-    const clearedHit = live.find(r => r.cleared !== false && inWin(r) && cents(r.amount) === cents(L.amount) && r.date >= addDays(L.date, -3) && r.date <= addDays(L.date, 1) && (r.date === L.date || nameFits(L.names, r.label)));
-    if (clearedHit) { used.add(key(clearedHit)); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; }
+    // Match what needs clearing first. Only when an already-cleared payment of the same amount sits next to it (so the line could be either)
+    // does the line go to review rather than guessing; and a line explained only by a cleared payment is skipped silently.
+    const rem = left[gk(L)]--; // lines of this day and amount still to place, including this one
+    const clr = live.filter(r => r.cleared !== false && inWin(r) && cents(r.amount) === cents(L.amount) && r.date >= addDays(L.date, -3) && r.date <= addDays(L.date, 1) && (r.date === L.date || nameFits(L.names, r.label)));
     const same = live.filter(r => r.cleared === false && inWin(r) && cents(r.amount) === cents(L.amount));
     const earliest = (xs: Row[]) => xs.slice().sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (same.length === 0 && clr.length) { used.add(key(clr[0])); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; }
+    if (same.length && clr.length) {
+      if (clr.length >= rem) { out.push({ ...base, result: 'review', reason: 'a payment of this amount is already cleared and another is still waiting, so this could be either', pick: null, candidates: same.slice(0, 4).map(cand) }); continue; }
+      used.add(key(clr[0])); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; // the later lines of this group take the waiting ones
+    }
     if (same.length === 1) { used.add(key(same[0])); out.push({ ...base, result: 'exact', reason: 'amount and date match', pick: cand(same[0]) }); continue; }
     if (same.length > 1) {
       const named = same.filter(r => nameFits(L.names, r.label));
