@@ -62,4 +62,10 @@ t('overlapping photos: the duplicate line is not cleared twice', () => {
   assert.equal(r.filter(x => x.name === 'Q-Park' && x.result === 'already').length, 1);
 });
 t('outside the date window is not matched', () => assert.equal(matchCleared([{ date: '2026-12-10', amount: 19.5, income: false, names: ['Q-Park'], name: 'Q-Park' }], rows)[0].result, 'review'));
+t('a payment cleared earlier does not clear a different row with the same amount', () => {
+  const rs = [R('x', '2026-12-28', 'Amazon', 0.99, true), R('y', '2026-12-28', 'Amazon', 0.99)];
+  const one = { date: '2026-12-28', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' };
+  assert.equal(matchCleared([one], rs)[0].result, 'already');
+  const two = matchCleared([one, one], rs); assert.deepEqual(two.map(x => x.result), ['already', 'exact']); assert.equal(two[1].pick.txId, 'y');
+});
 console.log(n + ' passed');

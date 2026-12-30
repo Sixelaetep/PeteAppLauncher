@@ -87,6 +87,9 @@ export function matchCleared(lines: Line[], rows: Row[]): Result[] {
     const inWinAny = (r: Row) => r.date >= from && r.date <= to && (r.type || 'outgoing') === want;
     const inWin = (r: Row) => inWinAny(r) && !used.has(key(r));
     const base = { date: L.date, amount: L.amount, name: L.name, income: L.income || undefined };
+    // Already-cleared rows come first: a screenshot that shows a payment cleared earlier must not clear a different uncleared row with the same amount.
+    const clearedHit = live.find(r => r.cleared !== false && inWin(r) && cents(r.amount) === cents(L.amount) && (r.date === L.date || nameFits(L.names, r.label)));
+    if (clearedHit) { used.add(key(clearedHit)); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; }
     const same = live.filter(r => r.cleared === false && inWin(r) && cents(r.amount) === cents(L.amount));
     const earliest = (xs: Row[]) => xs.slice().sort((a, b) => a.date.localeCompare(b.date))[0];
     if (same.length === 1) { used.add(key(same[0])); out.push({ ...base, result: 'exact', reason: 'amount and date match', pick: cand(same[0]) }); continue; }
