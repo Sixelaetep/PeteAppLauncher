@@ -68,4 +68,12 @@ t('a payment cleared earlier does not clear a different row with the same amount
   assert.equal(matchCleared([one], rs)[0].result, 'already');
   const two = matchCleared([one, one], rs); assert.deepEqual(two.map(x => x.result), ['already', 'exact']); assert.equal(two[1].pick.txId, 'y');
 });
+t('chevron misread, glued or on the same line', () => {
+  const txt = 'Cleared Spending Transactions\nMonday 28 Dec\nQ-Park\n-£19.50 >\nRingGo Parking\n-£14.70 )\nCineworld -£25.98 S\nPasteis Uk Lt - PayPal\n-£4.90\u203a\nJust Eat\n-£26.41 \u00bb\nSunday 27 Dec\nAmazon\n-£0.99 >';
+  const r = parseClearedList(txt, today); assert.deepEqual(r.lines.map(l => [l.amount, l.name]), [[19.5, 'Q-Park'], [14.7, 'RingGo Parking'], [25.98, 'Cineworld'], [4.9, 'Pasteis Uk Lt - PayPal'], [26.41, 'Just Eat'], [0.99, 'Amazon']]);
+});
+t('logo text lines before the amount do not break pairing', () => {
+  const r = parseClearedList('Monday 28 Dec\nQPARK\nQ-Park\n-£19.50\n>\nJUST EAT\nJust Eat\n-£26.41>', today);
+  assert.deepEqual(r.lines.map(l => [l.amount, l.name]), [[19.5, 'Q-Park'], [26.41, 'Just Eat']]);
+});
 console.log(n + ' passed');

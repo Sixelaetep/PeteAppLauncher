@@ -1,4 +1,4 @@
-// pal-curve-ingest (v1.4): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
+// pal-curve-ingest (v1.4.1): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
@@ -124,7 +124,8 @@ async function nationwide(title: string, subtitle: string, body: string) {
 async function clearedList(text: string) {
   try {
     const now = new Date(), today = londonDate(now);
-    const { lines, skippedPending } = parseClearedList(text, today);
+    const { lines, skippedPending, unread } = parseClearedList(text, today);
+    console.log('cleared list: read', lines.length, 'lines, unread', unread.length, JSON.stringify(text.slice(0, 1200)));
     if (!lines.length) { console.error('cleared list: no lines read from', JSON.stringify(text.slice(0, 300))); return json({ status: 'unrecognised', skippedPending }, 400); }
     const from = addDaysC(today, -75);
     const raw = await rest(`${T}?user_id=eq.${USER}&record_key=like.tx_*&order=updated_at.desc&limit=1500&select=data`) as { data: { id: string; monthKey?: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; category?: string | null; _deleted?: boolean } }[];
@@ -138,7 +139,7 @@ async function clearedList(text: string) {
         body: JSON.stringify({ user_id: USER, record_key: rec.record_key, data: rec.data }) }) as unknown[];
       saved = out.length > 0;
     }
-    return json({ status: 'ok', read: lines.length, toClear: count('exact'), toCheck: count('review'), alreadyCleared: count('already'), skippedPending, saved });
+    return json({ status: 'ok', read: lines.length, toClear: count('exact'), toCheck: count('review'), alreadyCleared: count('already'), skippedPending, unread, saved, parsed: results.map(r => `${r.date.slice(5)} ${r.name} ${r.amount.toFixed(2)} ${r.result}`) });
   } catch (e) {
     console.error('cleared list failed', String(e));
     return json({ status: 'error', error: 'write failed' }, 500);

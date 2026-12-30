@@ -10,7 +10,8 @@ export interface Line { date: string; amount: number; income: boolean; names: st
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const pad = (n: number) => String(n).padStart(2, '0');
-const AMT = /^([+\-−–]?)\s*£\s*([\d,]+(?:\.\d{1,2})?)\s*(?:>|›)?$/;
+// v1.4.1: the amount may follow its name on the same line, and the chevron after it can be read as any short junk (">", ")", "S", "»").
+const AMT = /^(.*?)\s*([+\-−–]?)\s*£\s*([\d,]+\.\d{2})(?!\d)\s*[^\d\s£]{0,3}\s*$/;
 const DATEHDR = /^(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?(?:\s+(\d{4}))?$/i;
 
 // "Monday 28 Dec" has no year: take the latest year that does not put it in the future and (when a weekday is given) fits the weekday.
@@ -30,9 +31,9 @@ export function resolveDate(dow: string | undefined, day: number, mon: string, y
   return null;
 }
 
-export function parseClearedList(text: string, today: string): { lines: Line[]; skippedPending: number } {
+export function parseClearedList(text: string, today: string): { lines: Line[]; skippedPending: number; unread: string[] } {
   const raw = String(text || '').split(/\r?\n/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const lines: Line[] = []; let date = '', names: string[] = [], pending = false, skippedPending = 0;
+  const lines: Line[] = []; let date = '', names: string[] = [], pending = false, skippedPending = 0; const unread: string[] = [];
   for (const l of raw) {
     if (CLEARED_HEADER.test(l)) { pending = false; continue; }
     if (/^(>|›)$/.test(l)) continue;
@@ -42,16 +43,19 @@ export function parseClearedList(text: string, today: string): { lines: Line[]; 
     if (rel) { const t = new Date(today + 'T00:00:00Z'); if (/yesterday/i.test(l)) t.setUTCDate(t.getUTCDate() - 1); date = t.toISOString().slice(0, 10); names = []; pending = false; continue; }
     const a = l.match(AMT);
     if (a) {
-      const amount = Math.round(parseFloat(a[2].replace(/,/g, '')) * 100) / 100;
+      const amount = Math.round(parseFloat(a[3].replace(/,/g, '')) * 100) / 100;
+      const lead = a[1].replace(/[\s>›]+$/, '').trim();
+      if (lead) names.push(lead);
       if (pending) skippedPending++;
-      else if (date && amount > 0 && names.length) lines.push({ date, amount, income: a[1] === '+', names: names.slice(-2), name: names[names.length - 1] });
+      else if (date && amount > 0 && names.length) lines.push({ date, amount, income: a[2] === '+', names: names.slice(-2), name: names[names.length - 1] });
+      else if (!date || !names.length) unread.push(l);
       names = []; continue;
     }
     const d = l.match(DATEHDR);
     if (d && MONTHS.includes(d[3].slice(0, 3).toLowerCase())) { const r = resolveDate(d[1], Number(d[2]), d[3], d[4], today); if (r) { date = r; names = []; pending = false; continue; } }
     names.push(l.replace(/\s*(>|›)$/, '').trim());
   }
-  return { lines, skippedPending };
+  return { lines, skippedPending, unread };
 }
 
 export interface Row { mk: string; id: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; category?: string | null; _deleted?: boolean }
