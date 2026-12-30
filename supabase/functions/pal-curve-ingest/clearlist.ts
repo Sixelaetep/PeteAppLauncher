@@ -124,9 +124,9 @@ export function matchCleared(lines: Line[], rows: Row[]): Result[] {
   return out;
 }
 
-export async function clearId(text: string, now: Date): Promise<string> {
-  const bucket = Math.floor(now.getTime() / 600000);
-  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(['sc', norm(text), bucket].join('|'))));
+export async function clearId(text: string, _now?: Date): Promise<string> {
+  // v1.4.4: no time window. The id comes from what needs doing, so the same unresolved items sent again never make a second review entry.
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(['sc', text].join('|'))));
   return 'sc' + Array.from(h).slice(0, 7).map(b => b.toString(36).padStart(2, '0')).join('').slice(0, 12);
 }
 
