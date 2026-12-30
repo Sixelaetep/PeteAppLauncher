@@ -76,4 +76,9 @@ t('logo text lines before the amount do not break pairing', () => {
   const r = parseClearedList('Monday 28 Dec\nQPARK\nQ-Park\n-£19.50\n>\nJUST EAT\nJust Eat\n-£26.41>', today);
   assert.deepEqual(r.lines.map(l => [l.amount, l.name]), [[19.5, 'Q-Park'], [26.41, 'Just Eat']]);
 });
+t('an older cleared payment of the same amount at the same shop does not hide a new one', () => {
+  const rs = [R('old', '2026-12-22', 'Amazon', 0.99, true), R('n1', '2026-12-27', 'Amazon', 0.99), R('n2', '2026-12-27', 'Amazon', 0.99)];
+  const r = matchCleared([{ date: '2026-12-27', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' }], rs);
+  assert.equal(r[0].result, 'exact'); assert.equal(r[0].pick.txId, 'n1');
+});
 console.log(n + ' passed');

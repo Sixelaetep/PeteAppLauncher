@@ -91,8 +91,8 @@ export function matchCleared(lines: Line[], rows: Row[]): Result[] {
     const inWinAny = (r: Row) => r.date >= from && r.date <= to && (r.type || 'outgoing') === want;
     const inWin = (r: Row) => inWinAny(r) && !used.has(key(r));
     const base = { date: L.date, amount: L.amount, name: L.name, income: L.income || undefined };
-    // Already-cleared rows come first: a screenshot that shows a payment cleared earlier must not clear a different uncleared row with the same amount.
-    const clearedHit = live.find(r => r.cleared !== false && inWin(r) && cents(r.amount) === cents(L.amount) && (r.date === L.date || nameFits(L.names, r.label)));
+    // Already-cleared rows come first (only ones dated within a few days of the line, so an older payment of the same amount at the same shop does not hide it): a screenshot that shows a payment cleared earlier must not clear a different uncleared row with the same amount.
+    const clearedHit = live.find(r => r.cleared !== false && inWin(r) && cents(r.amount) === cents(L.amount) && r.date >= addDays(L.date, -3) && r.date <= addDays(L.date, 1) && (r.date === L.date || nameFits(L.names, r.label)));
     if (clearedHit) { used.add(key(clearedHit)); out.push({ ...base, result: 'already', reason: 'already cleared' }); continue; }
     const same = live.filter(r => r.cleared === false && inWin(r) && cents(r.amount) === cents(L.amount));
     const earliest = (xs: Row[]) => xs.slice().sort((a, b) => a.date.localeCompare(b.date))[0];
