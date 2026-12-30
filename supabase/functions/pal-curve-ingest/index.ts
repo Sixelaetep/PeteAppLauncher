@@ -35,7 +35,8 @@ Deno.serve(async (req) => {
   // Nationwide alert ("... on your account ending 9500"): reconcile only, never adds a transaction.
   const all = [flat(b.title), flat(b.subtitle), flat(b.body)].join('\n');
   // v1.4: a list of cleared card payments read from bank screenshots ("Cleared Spending Transactions" on the first line, or source "cleared").
-  if (b.source === 'cleared' || isClearedText(all)) return await clearedList(flat(b.body) || all);
+  const everything = flat(b); // whatever key the Shortcut put the text under
+  if (b.source === 'cleared' || isClearedText(everything)) return await clearedList(flat(b.body) || flat(b.text) || everything);
   if (b.source === 'nationwide' || isNationwideText(all)) return await nationwide(flat(b.title), flat(b.subtitle), flat(b.body));
   const p = parseNotification(flat(b.title), flat(b.subtitle), flat(b.body));
   if (p.status === 'declined') return json({ status: 'declined' });
