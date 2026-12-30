@@ -1,4 +1,4 @@
-// pal-curve-ingest (v1.4.1): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
+// pal-curve-ingest (v1.4.3): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
@@ -132,7 +132,9 @@ async function clearedList(text: string) {
     const rows = raw.map(r => r.data).filter(d => d && d.id && d.monthKey && d.date >= from).map(d => ({ ...d, mk: d.monthKey! }));
     const results = matchCleared(lines, rows);
     const count = (k: string) => results.filter(r => r.result === k).length;
-    const rec = buildClearRecord(await clearId(text, now), results, now);
+    // v1.4.3: the record id comes from what needs doing (not the screenshot text), so a second run that finds something new is never swallowed by an earlier record.
+    const todo = results.filter(r => r.result !== 'already').map(r => [r.date, r.amount, r.result, r.pick?.txId || '', (r.candidates || []).map(c => c.txId).join(',')]);
+    const rec = buildClearRecord(await clearId(JSON.stringify(todo), now), results, now);
     let saved = false;
     if (rec.data.lines.length) {
       const out = await rest(`${T}?on_conflict=user_id,record_key`, { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
