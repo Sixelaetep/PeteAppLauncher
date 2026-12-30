@@ -8,7 +8,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Food v2.59</title>
+<title>Food v2.60</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -309,6 +309,7 @@ html.pal-rail-min #rail .link.small{font-size:0;text-decoration:none}html.pal-ra
 nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 .panel{border:0!important;border-radius:16px 16px 0 0!important;box-shadow:var(--pu-sh)!important}
 @media (min-width:700px){.panel{border-radius:16px!important}}
+/* v2.60 (LAR-095, Pete 30 Dec 2026): dog food. The feed ticks are gone: every finished day comes off automatically as settings.petAutoDay (420 g, split by serving size: Luna 141.75 g and Eddie 68.25 g a meal), once per feed (fixed tx id), caught up whenever the app is opened. When all dog food rows together reach 5 days or less, ONE shopping line shop_pet_<date> is added (not again until stock is back above 5 days, settings.petShopAt) and the launcher alert shows. Pending feed transactions are re-saved as done after each day. Delete this block to go back. */
 /* v2.59 (LAR-094, Pete 29 Dec 2026): Follow recipe is big: full screen on a phone (bigger step text, Back/Next pinned at the bottom), a large centred window from 700px wide with the step's ingredients beside the step. Layout only. */
 #sheet .panel.follow{left:0;right:0;top:0;bottom:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;transform:none;border-radius:0!important;display:flex;flex-direction:column;padding:16px 18px calc(14px + env(safe-area-inset-bottom,0px))}
 #sheet .panel.follow .cookcard{flex:0 0 auto}
@@ -359,7 +360,7 @@ nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.59';
+var PAL_APP_VERSION = '2.60';
 try { document.getElementById('hdrV').textContent = 'v' + PAL_APP_VERSION; } catch (e) {}
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
@@ -818,30 +819,55 @@ function pull() {
 }
 
 
-function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { publishCard(); } catch (e) {} }
+function afterSync() { try { petAutoFeed(); } catch (e) { slog('Dog food auto: ' + e.message); } try { petAutoShop(); } catch (e) { slog('Dog food list: ' + e.message); } try { publishCard(); } catch (e) {} }
 /* v1.14 pets: dog food is stock with kind 'pet'; each feed tick takes that pet's serving off it */
 function petFood() { return all('item').filter(function (i) { return i.kind === 'pet' && num(i.qty) > 0; }).sort(byUseBy); }
 function petGrams() { var g = 0; petFood().forEach(function (i) { var a = itemAmountAs(i, 'g'); g += a != null ? a : 0; }); return g; }
-function petPerDay() { return (settings().pets || []).reduce(function (s, p) { return s + 2 * num(p.g); }, 0); }
+function petServeDay() { return (settings().pets || []).reduce(function (s, p) { return s + 2 * num(p.g); }, 0); }
+/* v2.60: grams a day. settings.petAutoDay (420, rounded up on purpose) when set, otherwise the sum of the servings */
+function petPerDay() { var a = num(settings().petAutoDay); return a > 0 ? a : petServeDay(); }
+/* v2.60: one automatic feed: the dog's share of the day, so the four feeds add up to petPerDay (141.75 + 141.75 + 68.25 + 68.25 = 420) */
+function petShare(pt) { var sd = petServeDay(); return sd > 0 ? Math.round(num(pt.g) * petPerDay() / sd * 100) / 100 : num(pt.g); }
 /* v1.30 (LAR-039): dog food comes off by itself. Each finished day (after settings.petAutoDone) any breakfast / dinner not ticked is fed automatically from the pet food stock,
    oldest first, and recorded in that day's feed_ record as auto. Ticking on the day still works as before. */
 function petFeedOne(f, key, pt) {
   f.gen = f.gen || {}; var n = f.gen[key] || 0;
-  var r = runTx({ id: 'tx_pet_' + f.date + '_' + key + (n ? '_' + n : ''), type: 'pet', at: nowISO(), ref: f.id, lines: [{ name: pt.name || pt.id, qty: num(pt.g), unit: 'g' }] }, function () { return petFood(); });
-  f.ticks[key] = { g: num(pt.g), at: nowISO(), tx: r.tx.id, took: txUsed(r.tx).map(function (u) { return { itemId: u.itemId, g: u.qty }; }), auto: true };
+  var r = runTx({ id: 'tx_pet_' + f.date + '_' + key + (n ? '_' + n : ''), type: 'pet', at: nowISO(), ref: f.id, lines: [{ name: pt.name || pt.id, qty: petShare(pt), unit: 'g' }] }, function () { return petFood(); });
+  f.ticks[key] = { g: petShare(pt), at: nowISO(), tx: r.tx.id, took: txUsed(r.tx).map(function (u) { return { itemId: u.itemId, g: u.qty }; }), auto: true };
+  return r.tx;
 }
 function petAutoFeed() {
   var st = settings(), pets = st.pets || []; if (!pets.length || st.petAuto === false) return;
+  if (st.petAutoDay == null) { var s1 = clone(st); s1.petAutoDay = 420; put(s1); st = settings(); }   // v2.60: the automatic day, set once, then Pete's to change
   var done = st.petAutoDone || todayStr(), yest = addDays(todayStr(), -1), d = done, n = 0, g0 = petGrams();
   if (done >= yest) { if (!st.petAutoDone) { var s0 = clone(st); s0.petAutoDone = todayStr(); put(s0); } return; }
   for (var k = 0; k < 60 && d < yest; k++) {
     d = addDays(d, 1);
     var f = clone(get('feed_' + d) || { id: 'feed_' + d, date: d, ticks: {} }); f.ticks = f.ticks || {};
-    pets.forEach(function (pt) { ['b', 'd'].forEach(function (m) { var key = pt.id + '_' + m; if (!f.ticks[key]) { petFeedOne(f, key, pt); n++; } }); });
+    var txs = [];
+    pets.forEach(function (pt) { ['b', 'd'].forEach(function (m) { var key = pt.id + '_' + m; if (!f.ticks[key]) { txs.push(petFeedOne(f, key, pt)); n++; } }); });
     put(f);
+    txs.forEach(function (tx) { var c = get(tx.id); if (c && c.status !== 'done') { var c2 = clone(c); c2.status = 'done'; put(c2); } });   // v2.60: a transaction must never be left 'pending' once its stock has moved
   }
   var s2 = clone(settings()); s2.petAutoDone = d; put(s2);
   if (n) { slog('Dog food: ' + n + ' feeds taken off automatically, ' + fmtN(Math.round(g0 - petGrams())) + ' g'); render({ keepSheet: true }); }
+}
+/* v2.60: at 5 days' worth or less (all dog food rows together) ONE shopping line is added. settings.petShopAt = the day it was added: nothing more is added
+   (even if the line is ticked or deleted) until stock is back above 5 days, which clears it. An open dog food line (the button, or by hand) also stops a new one. */
+var PET_LOW_DAYS = 5;
+function petShopRec(id) {
+  var pf = petFood()[0], need = Math.max(0, petPerDay() * 14 - petGrams());
+  return { id: id, name: pf ? pf.name + (pf.brand && pf.name.indexOf(pf.brand) < 0 ? ' (' + pf.brand + ')' : '') : 'Dog food', qty: Math.ceil(need / 100) / 10 || 1, unit: 'kg', aisle: 'Other', shop: (pf && pf.shop) || 'Pets At Home', why: 'Dog food, ' + PET_LOW_DAYS + ' days left or less', ticked: false };
+}
+function petAutoShop() {
+  var st = settings(); if (!(st.pets || []).length || st.petAuto === false) return;
+  var dl = petDaysLeft(), t = todayStr();
+  if (dl > PET_LOW_DAYS) { if (st.petShopAt) { var s0 = clone(st); delete s0.petShopAt; put(s0); } return; }
+  if (st.petShopAt) return;
+  var s1 = clone(st); s1.petShopAt = t; put(s1);
+  if (all('shop').some(function (x) { return !x.ticked && /dog food|kibble|chappie/i.test(x.name); })) return;
+  put(petShopRec(freeShopId('shop_pet_' + t)));
+  slog('Dog food: ' + fmtN(Math.round(petGrams())) + ' g left, added to the shopping list');
 }
 function petDaysLeft() { var d = petPerDay(); return d ? petGrams() / d : Infinity; }
 
@@ -984,17 +1010,13 @@ function guessAisle(name) {
 function head(title, sub, right) { return '<div class="ph-head"><div><h1>' + title + '</h1>' + (sub ? '<p class="mut" style="margin:4px 0 0">' + sub + '</p>' : '') + '</div>' + (right || '') + '</div>'; }
 function petBlock() {
   var pets = settings().pets || []; if (!pets.length) return '';
-  var t = todayStr(), f = get('feed_' + t) || { ticks: {} }, h = '<section class="sec"><p class="lbl">Dogs<button class="link" data-act="petsOpen">Edit</button></p>';
-  pets.forEach(function (pt) {
-    h += '<div class="row"><span><b>' + esc(pt.name) + '</b> <span class="mut small">' + fmtN(num(pt.g)) + ' g a meal</span></span><span class="btns">' + [['b', 'Breakfast'], ['d', 'Dinner']].map(function (m) {
-      var on = !!(f.ticks || {})[pt.id + '_' + m[0]];
-      return '<button class="chip ' + (on ? 't-acc' : 't-mut') + '" data-act="feedTick" data-v="' + esc(pt.id + '_' + m[0]) + '" aria-pressed="' + on + '">' + (on ? '✓ ' : '') + m[1] + '</button>';
-    }).join('') + '</span></div>';
-  });
+  var t = todayStr(), h = '<section class="sec"><p class="lbl">Dogs<button class="link" data-act="petsOpen">Edit</button></p>';
+  pets.forEach(function (pt) { h += '<div class="row"><span><b>' + esc(pt.name) + '</b> <span class="mut small">' + fmtN(num(pt.g)) + ' g a meal</span></span></div>'; });
+  h += '<p class="mut small" style="margin:8px 0 0">Dog food comes off stock by itself each day (' + fmtN(petPerDay()) + ' g a day).</p>';
   var g = petGrams(), per = petPerDay(), dl = petDaysLeft();
   if (!petFood().length) h += '<p class="small t-red" style="margin:8px 0 0">No dog food in stock.</p>';
-  else h += '<p class="small ' + (dl < 3 ? 't-red' : dl < 7 ? 't-amber' : '') + '" style="margin:8px 0 0">' + fmtN(Math.round(g)) + ' g left · ' + fmtN(per) + ' g a day · ' + (dl < 1 ? 'less than a day' : 'about ' + Math.floor(dl) + ' day' + (Math.floor(dl) === 1 ? '' : 's')) + (isFinite(dl) ? ' · restock by ' + fmtD(addDays(t, Math.max(0, Math.floor(dl) - 1))) : '') + '</p>';
-  if (dl < 7 && !all('shop').some(function (x) { return !x.ticked && /dog food|kibble|chappie/i.test(x.name); })) h += '<div class="btns" style="margin-top:8px"><button class="btn alt sm" data-act="petShop">Add dog food to the list</button></div>';
+  else h += '<p class="small ' + (dl < 3 ? 't-red' : dl <= PET_LOW_DAYS ? 't-amber' : '') + '" style="margin:8px 0 0">' + fmtN(Math.round(g)) + ' g left · ' + fmtN(per) + ' g a day · ' + (dl < 1 ? 'less than a day' : 'about ' + Math.floor(dl) + ' day' + (Math.floor(dl) === 1 ? '' : 's')) + (isFinite(dl) ? ' · restock by ' + fmtD(addDays(t, Math.max(0, Math.floor(dl) - 1))) : '') + '</p>';
+  if (dl <= PET_LOW_DAYS && !all('shop').some(function (x) { return !x.ticked && /dog food|kibble|chappie/i.test(x.name); })) h += '<div class="btns" style="margin-top:8px"><button class="btn alt sm" data-act="petShop">Add dog food to the list</button></div>';
   return h + '</section>';
 }
 
@@ -1109,8 +1131,9 @@ function renderSheet() {
   } else if (s.type === 'pets') {
     h = sheetHead('Dogs', 'Fed at breakfast and dinner');
     (s.list || []).forEach(function (p, k) { h += '<div class="row"><input type="text" id="ptN' + k + '" value="' + esc(p.name || '') + '" placeholder="Name" style="flex:1"><input type="number" id="ptG' + k + '" value="' + (num(p.g) || '') + '" placeholder="g a meal" style="width:90px"><span class="small">g</span><button class="btn alt sm" data-act="petsRm" data-v="' + k + '">Remove</button></div>'; });
+    h += '<div class="row"><span>Taken off each day (automatic)</span><span><input type="number" id="ptDay" value="' + (num(settings().petAutoDay) || '') + '" placeholder="g a day" style="width:90px"> <span class="small">g</span></span></div>';
     h += '<div class="btns" style="margin-top:12px"><button class="btn alt" data-act="petsAdd">+ Dog</button><button class="btn grow" data-act="petsSave">Save</button></div>';
-    h += '<p class="mut small">Dog food is stock with type "Pet food" (it never counts towards your own food cover). Each tick on Today takes one serving off it, oldest pack first.</p>';
+    h += '<p class="mut small">Dog food is stock with type "Pet food" (it never counts towards your own food cover). Each finished day comes off it automatically, oldest pack first, split between the dogs by serving size.</p>';
   } else if (s.type === 'shops') {
     h = sheetHead('Shops', 'Where you buy things');
     h += '<p class="mut small" style="margin-top:0">List items can be set to a shop, or left as "any shop". Stock items can have a usual shop, so they go to that shop\'s list.</p>';
@@ -2585,7 +2608,7 @@ function publishCard() {
   var attention = [];
   us.forEach(function (i) { var d = itemDate(i), n = daysUntil(d); attention.push({ id: 'use_' + i.id + '_' + d, level: n <= 0 ? 'action' : 'soon', title: (n < 0 ? 'Check or bin: ' : n === 0 ? 'Use today: ' : 'Use soon: ') + i.name, sub: fmtQty(i.qty, i.unit) + ' · ' + LOC_NAME[i.loc] + ' · ' + fmtD(d), due: d, open: { view: 'useup' } }); });
   prepAlerts().forEach(function (a) { attention.push(a); });
-  var pdl = petDaysLeft(); if ((settings().pets || []).length && pdl < 7) attention.push({ id: 'pet_' + t + '_' + Math.floor(pdl), level: pdl < 2 ? 'action' : 'soon', title: 'Dog food: ' + (pdl < 1 ? 'less than a day left' : 'about ' + Math.floor(pdl) + ' days left'), sub: fmtN(Math.round(petGrams())) + ' g in stock', open: { view: 'shop' } });
+  var pdl = petDaysLeft(); if ((settings().pets || []).length && pdl <= PET_LOW_DAYS) attention.push({ id: 'pet_' + t, level: pdl < 2 ? 'action' : 'soon', title: 'Dog food: ' + (pdl < 1 ? 'less than a day left' : 'about ' + Math.floor(pdl) + ' days left'), sub: fmtN(Math.round(petGrams())) + ' g in stock', open: { view: 'shop' } });
   if (lo.length) attention.push({ id: 'low_' + t, level: 'info', title: 'Running low: ' + lo.slice(0, 3).map(function (i) { return i.name; }).join(', ') + (lo.length > 3 ? ' +' + (lo.length - 3) : ''), sub: 'Add to the shopping list in Larder', open: { view: 'shop' } });
   if (ex.length) attention.push({ id: 'boxexp_' + ex.map(function (i) { return i.id; }).join('').length, level: 'info', title: ex.length + ' box item' + (ex.length === 1 ? '' : 's') + ' expire within ' + (settings().expiryWarnDays || 60) + ' days', sub: ex.slice(0, 3).map(function (i) { return i.name; }).join(', '), open: { view: 'useup' } });
   try { PalContract.publish('larder', { summary: { card: card }, attention: attention.slice(0, 10), upcoming: up.slice(0, 40), app: PAL_APP_VERSION, schema: '1' }); } catch (e) {}
@@ -2989,25 +3012,9 @@ ACT.rotateItem = function (e, v, el) {
   render(); publishCard(); toast(i.name + ' moved to the kitchen · replacement on the list');
 };
 ACT.akaAdd = function (e, v, el) { var f = document.getElementById('fAka'); if (!f) return; var n = el.getAttribute('data-n'); f.value = (f.value.trim() ? f.value.trim().replace(/,\s*$/, '') + ', ' : '') + n; el.remove(); };
-ACT.feedTick = function (e, v) {
-  var t = todayStr(), f = clone(get('feed_' + t) || { id: 'feed_' + t, date: t, ticks: {} }), pid = v.replace(/_[bd]$/, ''), pt = (settings().pets || []).filter(function (x) { return x.id === pid; })[0]; if (!pt) return;
-  f.ticks = f.ticks || {}; f.gen = f.gen || {};
-  var was = f.ticks[v];
-  if (was) {   // untick: put the food back where it came from
-    if (was.tx) LC.reverseTx(was.tx, liveAd);
-    else (was.took || []).forEach(function (u) { var it = get(u.itemId); if (it) { var c = clone(it); c.qty = round1(num(c.qty) + (itemQtyIn(c, u.g, 'g') != null ? itemQtyIn(c, u.g, 'g') : 0)); put(c); } });
-    f.gen[v] = (f.gen[v] || 0) + 1;   // the next tick is a new transaction
-    delete f.ticks[v]; put(f); render(); toast(pt.name + ' unticked, food put back'); return;
-  }
-  var n = f.gen[v] || 0;
-  var r = runTx({ id: 'tx_pet_' + t + '_' + v + (n ? '_' + n : ''), type: 'pet', at: nowISO(), ref: f.id, lines: [{ name: pt.name || pt.id, qty: num(pt.g), unit: 'g' }] }, function () { return petFood(); });
-  var took = txUsed(r.tx).map(function (u) { return { itemId: u.itemId, g: u.qty }; });
-  f.ticks[v] = { g: num(pt.g), at: nowISO(), tx: r.tx.id, took: took }; put(f); render(); publishCard(); syncCheck();
-  var dl = petDaysLeft(); toast(pt.name + ' fed' + (took.length ? ' · ' + fmtN(Math.round(petGrams())) + ' g left' : ' · no dog food in stock') + (dl < 3 ? ' · restock soon' : ''));
-};
-ACT.petShop = function () { var pf = petFood()[0], need = Math.max(0, petPerDay() * 14 - petGrams()); put({ id: uidK('shop'), name: pf ? pf.name + (pf.brand && pf.name.indexOf(pf.brand) < 0 ? ' (' + pf.brand + ')' : '') : 'Dog food', qty: Math.ceil(need / 100) / 10 || 1, unit: 'kg', aisle: 'Other', shop: (pf && pf.shop) || 'Pets At Home', why: 'Dog food for about 2 weeks', ticked: false }); render(); toast('Dog food added to the list'); };
+ACT.petShop = function () { put(petShopRec(uidK('shop'))); render(); toast('Dog food added to the list'); };
 ACT.petsOpen = function () { openSheet({ type: 'pets', list: clone(settings().pets || []) }); };
-ACT.petsSave = function () { var st = clone(get('settings') || { id: 'settings' }); st.pets = ui.sheet.list.map(function (p, k) { var n = (val('ptN' + k) || '').trim(), g = num(val('ptG' + k)); return n ? { id: p.id || norm(n).replace(/ /g, '_') || uidK('pet'), name: n, g: g } : null; }).filter(Boolean); put(st); closeSheet(); render(); toast('Saved'); };
+ACT.petsSave = function () { var st = clone(get('settings') || { id: 'settings' }); st.pets = ui.sheet.list.map(function (p, k) { var n = (val('ptN' + k) || '').trim(), g = num(val('ptG' + k)); return n ? { id: p.id || norm(n).replace(/ /g, '_') || uidK('pet'), name: n, g: g } : null; }).filter(Boolean); var pd = num(val('ptDay')); if (pd > 0) st.petAutoDay = pd; put(st); closeSheet(); render(); toast('Saved'); };
 ACT.petsAdd = function () { ui.sheet.list.forEach(function (p, k) { p.name = val('ptN' + k); p.g = num(val('ptG' + k)); }); ui.sheet.list.push({ id: '', name: '', g: 0 }); renderSheet(); };
 ACT.petsRm = function (e, v) { ui.sheet.list.forEach(function (p, k) { p.name = val('ptN' + k); p.g = num(val('ptG' + k)); }); ui.sheet.list.splice(+v, 1); renderSheet(); };
 function setMatch(name, target) { var st = clone(get('settings') || { id: 'settings' }); st.aliases = st.aliases || {}; if (target) st.aliases[norm(name)] = target; else delete st.aliases[norm(name)]; put(st); }
