@@ -1,4 +1,4 @@
-// pal-curve-ingest (v1.4.5): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
+// pal-curve-ingest (v1.4.6): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';

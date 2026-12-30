@@ -62,11 +62,12 @@ t('overlapping photos: the duplicate line is not cleared twice', () => {
   assert.equal(r.filter(x => x.name === 'Q-Park' && x.result === 'already').length, 1);
 });
 t('outside the date window is not matched', () => assert.equal(matchCleared([{ date: '2026-12-10', amount: 19.5, income: false, names: ['Q-Park'], name: 'Q-Park' }], rows)[0].result, 'review'));
-t('cleared lookalike plus a waiting payment: one line goes to review, two lines place both', () => {
+t('a waiting payment is cleared even when a cleared lookalike exists (photos split in two)', () => {
   const rs = [R('x', '2026-12-28', 'Amazon', 0.99, true), R('y', '2026-12-28', 'Amazon', 0.99)];
   const one = { date: '2026-12-28', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' };
-  const r1 = matchCleared([one], rs); assert.equal(r1[0].result, 'review'); assert.equal(r1[0].candidates[0].txId, 'y');
-  const two = matchCleared([one, one], rs); assert.deepEqual(two.map(x => x.result), ['already', 'exact']); assert.equal(two[1].pick.txId, 'y');
+  const r1 = matchCleared([one], rs); assert.equal(r1[0].result, 'exact'); assert.equal(r1[0].pick.txId, 'y');
+  const two = matchCleared([one, one], rs); assert.deepEqual(two.map(x => x.result), ['exact', 'already']);
+  const sent = matchCleared([one, one], [rs[0], { ...rs[1], cleared: true }]); assert.deepEqual(sent.map(x => x.result), ['already', 'already']);
 });
 t('a waiting payment with no cleared lookalike clears straight away', () => {
   const rs = [R('x', '2026-12-20', 'Amazon', 0.99, true), R('y', '2026-12-28', 'Amazon', 0.99)];
@@ -93,11 +94,9 @@ t('payment received (money in) matches the transfer from Bills', () => {
   // an outgoing line never picks the transfer
   assert.equal(matchCleared([{ date: '2026-12-24', amount: 100, income: false, names: ['X'], name: 'X' }], rs)[0].result, 'review');
 });
-t('a lookalike cleared from an earlier list explains the line; one cleared by hand asks', () => {
+t('a lookalike cleared by an earlier list does not stop a waiting payment clearing', () => {
   const base = [R('x', '2026-12-27', 'Amazon', 0.99, true, { clearedBy: 'bank' }), R('y', '2026-12-27', 'Amazon', 0.99)];
   const one = { date: '2026-12-27', amount: 0.99, income: false, names: ['Amazon'], name: 'Amazon' };
-  assert.equal(matchCleared([one], base)[0].result, 'already');
-  assert.equal(matchCleared([one, one], base)[1].result, 'exact');
-  assert.equal(matchCleared([one], [{ ...base[0], clearedBy: undefined }, base[1]])[0].result, 'review');
+  assert.equal(matchCleared([one], base)[0].result, 'exact');
 });
 console.log(n + ' passed');
