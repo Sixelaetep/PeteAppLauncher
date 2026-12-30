@@ -1,7 +1,8 @@
-// pal-curve-ingest: adds a Curve card payment to On Budget.
+// pal-curve-ingest (v1.4): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
+import { isClearedText, parseClearedList, matchCleared, clearId, buildClearRecord, addDays as addDaysC } from './clearlist.ts';
 import { isNationwideText, parseNationwide, dueCandidates, matchPayment, matchId, buildMatchRecord, buildOtherRecord, ignoreKey, addDays, WINDOW_BACK } from './nwide.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
@@ -33,6 +34,8 @@ Deno.serve(async (req) => {
   const flat = (v: unknown): string => v == null ? '' : typeof v === 'string' ? v : typeof v === 'object' ? Object.values(v as object).map(flat).filter(Boolean).join('\n') : String(v);
   // Nationwide alert ("... on your account ending 9500"): reconcile only, never adds a transaction.
   const all = [flat(b.title), flat(b.subtitle), flat(b.body)].join('\n');
+  // v1.4: a list of cleared card payments read from bank screenshots ("Cleared Spending Transactions" on the first line, or source "cleared").
+  if (b.source === 'cleared' || isClearedText(all)) return await clearedList(flat(b.body) || all);
   if (b.source === 'nationwide' || isNationwideText(all)) return await nationwide(flat(b.title), flat(b.subtitle), flat(b.body));
   const p = parseNotification(flat(b.title), flat(b.subtitle), flat(b.body));
   if (p.status === 'declined') return json({ status: 'declined' });
@@ -112,6 +115,31 @@ async function nationwide(title: string, subtitle: string, body: string) {
     return json(out.length ? info : { status: 'duplicate' });
   } catch (e) {
     console.error('nationwide ingest failed', String(e));
+    return json({ status: 'error', error: 'write failed' }, 500);
+  }
+}
+
+// v1.4: match a list of cleared payments to uncleared Spending rows and save the result as spendclear_<id> (never edits a row itself).
+async function clearedList(text: string) {
+  try {
+    const now = new Date(), today = londonDate(now);
+    const { lines, skippedPending } = parseClearedList(text, today);
+    if (!lines.length) { console.error('cleared list: no lines read from', JSON.stringify(text.slice(0, 300))); return json({ status: 'unrecognised', skippedPending }, 400); }
+    const from = addDaysC(today, -75);
+    const raw = await rest(`${T}?user_id=eq.${USER}&record_key=like.tx_*&order=updated_at.desc&limit=1500&select=data`) as { data: { id: string; monthKey?: string; date: string; label?: string; amount: number; type?: string; cleared?: boolean; category?: string | null; _deleted?: boolean } }[];
+    const rows = raw.map(r => r.data).filter(d => d && d.id && d.monthKey && d.date >= from).map(d => ({ ...d, mk: d.monthKey! }));
+    const results = matchCleared(lines, rows);
+    const count = (k: string) => results.filter(r => r.result === k).length;
+    const rec = buildClearRecord(await clearId(text, now), results, now);
+    let saved = false;
+    if (rec.data.lines.length) {
+      const out = await rest(`${T}?on_conflict=user_id,record_key`, { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: JSON.stringify({ user_id: USER, record_key: rec.record_key, data: rec.data }) }) as unknown[];
+      saved = out.length > 0;
+    }
+    return json({ status: 'ok', read: lines.length, toClear: count('exact'), toCheck: count('review'), alreadyCleared: count('already'), skippedPending, saved });
+  } catch (e) {
+    console.error('cleared list failed', String(e));
     return json({ status: 'error', error: 'write failed' }, 500);
   }
 }

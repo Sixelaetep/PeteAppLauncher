@@ -11,7 +11,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F4F0E6" id="metaThemeColor">
-<title>Money v3.174</title>
+<title>Money v3.175</title>
 <link rel="stylesheet" href="fonts/pal-fonts.css?v=1.1.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23f4f6f8'/><text x='16' y='23' font-family='system-ui,sans-serif' font-weight='700' font-size='18' fill='%235a8a00' text-anchor='middle'>£</text></svg>">
 <style>
@@ -1044,7 +1044,7 @@ html.pal-rail-min .logo{display:flex;justify-content:center}.logo{display:flex;a
     <div class="header">
       <div class="logo">
         <span class="logo-icon" aria-hidden="true">£</span>
-        <div><div>Money</div><div class="logo-ver">v3.174</div></div>
+        <div><div>Money</div><div class="logo-ver">v3.175</div></div>
       </div>
       <div class="badge state-local" id="sync-badge" role="button" aria-label="Sync status and backup" onclick="openSyncDrawer()" title="Sync status / Sync &amp; Backup"><span class="badge-dot"></span><span id="sync-badge-label">Local</span></div>
     </div>
@@ -1635,11 +1635,12 @@ html.pal-rail-min .logo{display:flex;justify-content:center}.logo{display:flex;a
 @media (min-width:700px) and (max-width:1099.98px){.dash-main>.pd-card{grid-column:1/-1;order:0}}
 @media (max-width:699.98px){.dash-grid .dash-main>[data-sec="plan"],.dash-grid .dash-main>.pd-card{order:6}}
 </style>
-<script src="pal-shared.js?v=3.174"></script>
+<script src="pal-shared.js?v=3.175"></script>
 <script>try{PalRail.init({logo:'.logo',tile:'budget',mark:'.logo-icon',app:'budget',bottom:['#sync-badge','#tab-settings']});}catch(e){}</script>
 <script>
 /* v3.133 (SUITE-18, build B2b): the one place this app's version is written in code. VERSION, the contract app field, the bridge and backup read PAL_APP_VERSION; PalShared.app shows it in the Sync & Backup sheet and the launcher Device check. The title, the visible label and the ?v= tag are text and are checked against it by the Device check. */
-var PAL_APP_VERSION='3.174';
+var PAL_APP_VERSION='3.175';
+/* v3.175 (ON--133): a list of cleared card payments read from bank screenshots is matched to uncleared Spending rows by pal-curve-ingest v1.4, which saves it as spendclear_<id> (never edits a row). Exact matches are ticked cleared here on the next sync and tagged Auto-cleared (clearedBy:'bank'); the rest wait in a Check cleared payments box on Spending. Additive: older versions ignore the record and the field. */
 /* v3.152 (ON--123): Nationwide bank alerts reconcile Bills. The pal-curve-ingest function saves each alert as a billsmatch_<id> record (never a transaction); exact matches are marked paid here on the next sync, the rest wait in a "Check bank payments" box on Bills. Confirmed payees are remembered (billsalias_). Display and new record kinds only; older versions ignore them. Also: the first-run setup card shows £ instead of the coin. */
 /* v3.151 (ON--122): payments added automatically from Curve carry auto:'curve' and show a Curve tag (Spending list, Bills Upcoming) until ticked off or edited. Display only; older versions ignore the field. */
 /* v3.150 (ON--121): the hero's this-week block is a vertical bar: Food against its budget, Travel and Other spent this week. Display only. */
@@ -2796,6 +2797,8 @@ const _obFtLabels = window.PalSync.table(SB_TABLE, { prefix: 'ftlabel_' }); // v
 const _obBillsMatch = window.PalSync.table(SB_TABLE, { prefix: 'billsmatch_' });  // v3.152 (ON--123): Nationwide alerts matched to bills by pal-curve-ingest
 const _obBillsAlias = window.PalSync.table(SB_TABLE, { prefix: 'billsalias_' });  // v3.152: payee text -> recurring bill, learned when Pete confirms a match
 const _obBillsIgnore = window.PalSync.table(SB_TABLE, { prefix: 'billsignore_' }); // v3.152: alerts Pete has taught the app to ignore (the function reads these too)
+const _obSpendClear = window.PalSync.table(SB_TABLE, { prefix: 'spendclear_' }); // v3.175 (ON--133): cleared-payment lists matched to Spending rows by pal-curve-ingest
+let spendClears = [];                                                            // cloud is the source; not saved locally
 let bankMatches = [];                                                            // cloud is the source; not saved locally
 let bankIgnores = [];
 const _obScenarios = window.PalSync.table(SB_TABLE, { prefix: 'billsscenario_' }); // ON--029: saved scenarios, per-record like everything else above
@@ -3312,6 +3315,10 @@ async function syncPull() {
     // v3.152 (ON--123): Nationwide alerts. Exact matches are marked paid here (through the same clear code as the tick), the rest wait for review.
     try { const bmr = await _obBillsMatch.pull(bankMatches, 'id', 'updated_at', rows); bankMatches = bmr.merged; const bir = await _obBillsIgnore.pull(bankIgnores, 'id', 'updated_at', rows); bankIgnores = bir.merged; applyBankMatches(); }
     catch(e) { console.error('bank matches', e); addSyncLog('Bank alerts could not be read: '+(e && e.message || e),'err'); }
+
+    // v3.175 (ON--133): lists of cleared payments from bank screenshots.
+    try { const scr = await _obSpendClear.pull(spendClears, 'id', 'updated_at', rows); spendClears = scr.merged; applySpendClears(); }
+    catch(e) { console.error('cleared lists', e); addSyncLog('Cleared payment lists could not be read: '+(e && e.message || e),'err'); }
 
     // Local-only records (a fresh device, or edits made while offline)
     // are already pushed up by each .pull() call above — no separate
@@ -5222,7 +5229,7 @@ function renderDash() {
       return `<div class="tx-row" onclick="openEditSheet('${rowMk}','${t.id}')" style="cursor:pointer">
         ${obStub(t.date, dotClass)}
         <div class="tx-body">
-          <div class="tx-name${name?'':' unlabelled'}">${esc(name)||catEmoji+' '+catLabel}${t.recurId?' <span title="Repeating" style="font-size:10px">🔁</span>':''}${wkTag}${isCurveTx(t)?' <span class="tx-wk-tag" title="Added automatically from Curve">Curve</span>':''}</div>
+          <div class="tx-name${name?'':' unlabelled'}">${esc(name)||catEmoji+' '+catLabel}${t.recurId?' <span title="Repeating" style="font-size:10px">🔁</span>':''}${wkTag}${isCurveTx(t)?' <span class="tx-wk-tag" title="Added automatically from Curve">Curve</span>':''}${t.clearedBy==='bank'&&t.cleared!==false?' <span class="tx-wk-tag" title="Cleared automatically from your bank list">Auto-cleared</span>':''}</div>
           <div class="tx-date">${obChip(catLabel, dotClass)}<span>${new Date(t.date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short'})}</span></div>
         </div>
         <div class="tx-amt" style="${(isIncome||isXfer)?'color:var(--accent)':''}">${isIncome?'+':isXfer?'⇄ −':''}£${(t.amount||0).toFixed(2)}</div>${clearBtn}
@@ -5234,6 +5241,7 @@ function renderDash() {
       ...sorted.filter(t=>t.cleared===false).map(t => ({ t, mk:k, carried:false }))
     ].sort((a,b)=>b.t.date.localeCompare(a.t.date)||(b.t._ts||0)-(a.t._ts||0));
     const clearedRows   = sorted.filter(t=>t.cleared!==false);
+    html += spendClearReviewHtml();
     html += `<div class="tx-list">`;
     if (unclearedRows.length) {
       html += `<div class="tx-group-head"><span>Uncleared</span><span>${unclearedRows.length}</span></div>`;
@@ -5606,7 +5614,7 @@ function clearFtTx(mk, id) {
   const m = months[mk]; if (!m) return;
   const t = m.transactions.find(x=>x.id===id && !x._deleted); if (!t) return;
   if (t.cleared !== false) return;
-  t.cleared = true;
+  t.cleared = true; delete t.clearedBy; // v3.175: a hand tick is never tagged Auto-cleared
   t.updated_at = new Date().toISOString();
   save(true); renderDash();
   syncUpsertTx(mk, t);
@@ -8333,6 +8341,73 @@ function quickClearUncleared(kind, a, b, tag) {
   if (overrideSnapshot) syncTombstoneBillsOverride(overrideSnapshot);
   syncUpsertBillsSettings();
   if (!tag) toast(`Marked cleared — balance £${bills.settings.clearedBalance.toFixed(2)}`);
+}
+// ══════════════════════════════════════════════════════════════
+// v3.175 (ON--133): CLEARED PAYMENT LISTS FROM BANK SCREENSHOTS
+// pal-curve-ingest v1.4 matches the list to uncleared Spending rows and saves spendclear_<id>: lines[] with result 'exact' (pick = the row) or 'review'
+// (candidates). Exact lines are ticked cleared here (clearedBy:'bank' -> Auto-cleared tag); review lines wait in the box on Spending.
+// A line is finished when line.status is set ('applied' | 'skipped' | 'dismissed'); the record is 'done' when every line is finished.
+// ══════════════════════════════════════════════════════════════
+function scFindTx(c) {
+  const m = c && months[c.mk]; if (!m || !m.transactions) return null;
+  return m.transactions.find(x=>x.id===c.txId && !x._deleted) || null;
+}
+function scSave(rec) {
+  rec.updated_at = new Date().toISOString();
+  if (!(rec.lines||[]).some(l=>!l.status)) rec.status = 'done';
+  if (window.PalSync.hasSession()) _obSpendClear.upsert(rec.id, rec).catch(err => addSyncLog('Cleared list sync failed: '+window.PalSync.errorHint(err.status, err.message),'err'));
+}
+function scClearRow(c, amount) {
+  const t = scFindTx(c); if (!t || t.cleared!==false) return null;
+  if (amount!=null && bankCents(t.amount)!==bankCents(amount)) t.amount = Math.round(Number(amount)*100)/100;
+  t.cleared = true; t.updated_at = new Date().toISOString();
+  syncUpsertTx(c.mk, t);
+  return t;
+}
+function applySpendClears() {
+  let n = 0;
+  (spendClears||[]).forEach(rec => {
+    if (rec._deleted || rec.status!=='pending') return;
+    let touched = false;
+    (rec.lines||[]).forEach(l => {
+      if (l.status || l.result!=='exact' || !l.pick) return;
+      const t = scFindTx(l.pick);
+      if (!t) { l.result = 'review'; l.reason = 'that payment is no longer in Spending, please check'; l.pick = null; touched = true; return; }
+      if (t.cleared!==false) { l.status = 'skipped'; touched = true; return; }
+      const done = scClearRow(l.pick);
+      if (done) { done.clearedBy = 'bank'; l.status = 'applied'; n++; touched = true; }
+    });
+    if (touched) scSave(rec);
+  });
+  if (n) { save(true); try { renderDash(); } catch(e) {} addSyncLog(`Auto-cleared ${n} payment(s) from the bank list`,'ok'); toast(n===1 ? '1 payment auto-cleared from your bank list' : n+' payments auto-cleared from your bank list'); }
+}
+function scReviewLines() {
+  const out = [];
+  (spendClears||[]).forEach(rec => { if (rec._deleted || rec.status!=='pending') return; (rec.lines||[]).forEach((l,i) => { if (!l.status && l.result==='review') out.push({ rec, l, i }); }); });
+  return out;
+}
+function spendClearReviewHtml() {
+  const list = scReviewLines(); if (!list.length) return '';
+  const rows = list.map(({rec,l,i}) => {
+    const rid = esc(rec.id);
+    const cands = (l.candidates||[]).filter(c => { const t = scFindTx(c); return t && t.cleared===false; });
+    const btns = cands.map((c,ci) => `<button class="btn btn-ghost btn-full" style="margin-top:6px;text-align:left" onclick="scReviewPick('${rid}',${i},${ci})">Clear: ${esc(c.label||'Payment')} · ${fmtShort(new Date(c.date+'T00:00:00'))} · £${Number(c.amount).toFixed(2)}${bankCents(c.amount)!==bankCents(l.amount)?' (set to £'+Number(l.amount).toFixed(2)+')':''}</button>`).join('');
+    return `<div class="ledger-row" style="display:block;cursor:default"><div class="ledger-name">${l.income?'+':''}£${Number(l.amount).toFixed(2)} · ${esc(l.name)}</div>
+      <div class="ledger-date">Cleared ${fmtFull(new Date(l.date+'T00:00:00'))} · ${esc(l.reason||'please check')}</div>${btns}
+      <button class="btn btn-ghost btn-full" style="margin-top:6px;color:var(--ink3)" onclick="scReviewDismiss('${rid}',${i})">Dismiss</button></div>`;
+  }).join('');
+  return `<div class="bank-review" style="margin:0 0 14px"><div class="ledger-section-label" style="margin:0 0 6px">Check cleared payments (${list.length})</div>${rows}</div>`;
+}
+function scFindLine(rid, i) { const rec = (spendClears||[]).find(r=>r.id===rid && !r._deleted); const l = rec && rec.lines && rec.lines[i]; return l && !l.status ? { rec, l } : null; }
+function scReviewPick(rid, i, ci) {
+  const f = scFindLine(rid, i); if (!f) return;
+  const c = (f.l.candidates||[])[ci]; const t = scClearRow(c, f.l.amount);
+  if (!t) { toast('That payment is already cleared'); return; }
+  f.l.status = 'applied'; scSave(f.rec); save(true); renderDash(); toast('Marked cleared ✓');
+}
+function scReviewDismiss(rid, i) {
+  const f = scFindLine(rid, i); if (!f) return;
+  f.l.status = 'dismissed'; scSave(f.rec); renderDash(); toast('Dismissed');
 }
 // ══════════════════════════════════════════════════════════════
 // v3.152 (ON--123): NATIONWIDE ALERTS RECONCILE BILLS

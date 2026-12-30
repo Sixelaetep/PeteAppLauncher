@@ -1,0 +1,65 @@
+// Tests for the cleared-list parser and matcher: node --experimental-strip-types tools/test-clearlist.mjs
+import assert from 'node:assert/strict';
+import { parseClearedList, matchCleared, isClearedText, resolveDate } from '../supabase/functions/pal-curve-ingest/clearlist.ts';
+let n = 0; const t = (name, f) => { f(); n++; console.log('ok', name); };
+const SAMPLE = `Cleared Spending Transactions
+Monday 28 Dec
+QPARK
+Q-Park
+-£19.50
+Ring Go
+RingGo Parking
+-£14.70
+Cineworld
+-£25.98
+>
+Pasteis Uk Lt - PayPal
+-£4.90>
+JUST EAT
+Just Eat
+-£26.41>
+Sunday 27 Dec
+Amazon
+-£0.99 >`;
+const today = '2026-12-30';
+t('header detected', () => assert.ok(isClearedText(SAMPLE)));
+t('year and weekday', () => { assert.equal(resolveDate('Monday', 28, 'Dec', undefined, today), '2026-12-28'); assert.equal(resolveDate('Monday', 28, 'Dec', undefined, '2027-01-02'), '2026-12-28'); assert.equal(resolveDate(undefined, 31, 'Dec', undefined, '2027-01-02'), '2026-12-31'); });
+t('parses the sample', () => {
+  const { lines } = parseClearedList(SAMPLE, today);
+  assert.deepEqual(lines.map(l => [l.date, l.amount, l.name]), [['2026-12-28', 19.5, 'Q-Park'], ['2026-12-28', 14.7, 'RingGo Parking'], ['2026-12-28', 25.98, 'Cineworld'], ['2026-12-28', 4.9, 'Pasteis Uk Lt - PayPal'], ['2026-12-28', 26.41, 'Just Eat'], ['2026-12-27', 0.99, 'Amazon']]);
+  assert.deepEqual(lines[1].names, ['Ring Go', 'RingGo Parking']);
+});
+t('pending is skipped until the next date', () => {
+  const { lines, skippedPending } = parseClearedList('Cleared Spending Transactions\nPending\nTesco\n-£3.00\nMonday 28 Dec\nAldi\n-£2.00', today);
+  assert.equal(lines.length, 1); assert.equal(skippedPending, 1); assert.equal(lines[0].name, 'Aldi');
+});
+t('refund and commas', () => { const { lines } = parseClearedList('Monday 28 Dec\nShop\n+£1,200.50', today); assert.equal(lines[0].income, true); assert.equal(lines[0].amount, 1200.5); });
+const R = (id, date, label, amount, cleared = false, extra = {}) => ({ mk: '2026-12', id, date, label, amount, type: 'outgoing', cleared, ...extra });
+const rows = [R('a', '2026-12-28', 'Q-Park', 19.5), R('b', '2026-12-28', 'RingGo', 14.7), R('c', '2026-12-26', 'Cineworld', 25.98), R('d', '2026-12-28', 'Pasteis', 4.9),
+  R('e', '2026-12-28', 'Just Eat', 26.41, true), R('f', '2026-12-27', 'Amazon', 0.99), R('g', '2026-12-27', 'Other', 0.99)];
+t('matching', () => {
+  const r = matchCleared(parseClearedList(SAMPLE, today).lines, rows);
+  const by = n => r.find(x => x.name === n);
+  assert.equal(by('Q-Park').result, 'exact'); assert.equal(by('Q-Park').pick.txId, 'a');
+  assert.equal(by('Cineworld').pick.txId, 'c');
+  assert.equal(by('Just Eat').result, 'already');
+  assert.equal(by('Amazon').result, 'exact'); assert.equal(by('Amazon').pick.txId, 'f'); // name fits among two same-amount rows
+});
+t('same amount, no name fit: review with candidates', () => {
+  const r = matchCleared([{ date: '2026-12-27', amount: 0.99, income: false, names: ['Zzz'], name: 'Zzz' }], rows);
+  assert.equal(r[0].result, 'review'); assert.equal(r[0].candidates.length, 2);
+});
+t('unmatched goes to review; sending twice clears nothing new', () => {
+  const r = matchCleared([{ date: '2026-12-28', amount: 77, income: false, names: ['Foo'], name: 'Foo' }], rows);
+  assert.equal(r[0].result, 'review'); assert.equal(r[0].pick, null);
+  const after = rows.map(x => ({ ...x, cleared: true }));
+  assert.ok(matchCleared(parseClearedList(SAMPLE, today).lines, after).every(x => x.result === 'already'));
+});
+t('overlapping photos: the duplicate line is not cleared twice', () => {
+  const lines = parseClearedList(SAMPLE + '\nMonday 28 Dec\nQ-Park\n-£19.50', today).lines;
+  const r = matchCleared(lines, rows.map(x => x));
+  assert.equal(r.filter(x => x.name === 'Q-Park' && x.result === 'exact').length, 1);
+  assert.equal(r.filter(x => x.name === 'Q-Park' && x.result === 'already').length, 1);
+});
+t('outside the date window is not matched', () => assert.equal(matchCleared([{ date: '2026-12-10', amount: 19.5, income: false, names: ['Q-Park'], name: 'Q-Park' }], rows)[0].result, 'review'));
+console.log(n + ' passed');
