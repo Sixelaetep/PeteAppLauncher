@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P Apps v12.149</title>
+<title>P Apps v12.150</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <!-- PET-124 v11.20: connection hint only — opens DNS/TLS to Supabase while the page parses, ahead of the session
@@ -834,6 +834,11 @@ body { font-feature-settings:'tnum' 1; }
 .dk .k { font:600 12px var(--f); }
 .dk b { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font:650 22px/1.15 var(--f); letter-spacing:-.02em; color:var(--ink); overflow:hidden; overflow-wrap:anywhere; }
 @media (max-width:599px) { .dk b { font-size:19px; } }
+.home-grid { display:none !important; }   /* v12.150 (DASH-2): the tiles are gone; the dash cards are the Home. The elements stay as sinks for the feeds. */
+.dash-bar { display:flex; justify-content:flex-end; margin:10px 0 0; } .dash-tg { border:1px solid var(--sep); background:var(--surface); color:var(--ink2); border-radius:16px; padding:3px 11px; font:500 12px var(--f); cursor:pointer; }
+.dash.dash-off .dash-keys { display:none; }
+.dk { position:relative; min-height:86px; } .dk .sl { display:none; } .dk .sl.on { display:block; }
+.dk .dots { position:absolute; right:8px; top:9px; display:flex; gap:2px; } .dk .dots i { width:9px; height:9px; position:relative; cursor:pointer; } .dk .dots i::after { content:''; position:absolute; left:2px; top:2px; width:5px; height:5px; border-radius:50%; background:var(--dk-c); opacity:.28; } .dk .dots i.on::after { opacity:1; }
 .dk b.bad { color:var(--bad); } .dk b.warn { color:var(--am); }
 .dk small { display:block; font:400 12px var(--f); color:var(--ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
@@ -1043,6 +1048,7 @@ body { font-feature-settings:'tnum' 1; }
       <p class="home-title" id="homeTitle">P Apps</p>
       <p class="home-sub" id="homeCount"></p>
     </div>
+    <div class="dash-bar"><button type="button" class="dash-tg" id="dashToggle" onclick="pxDashCollapse(true)">Hide cards &#9652;</button></div>
     <div class="dash-keys" id="dashKeys"></div>
   </section>
 
@@ -1461,7 +1467,8 @@ const SB_KEY  = window.PAL_CONFIG.SB_KEY;
 const KNOWN_USERS = window.PAL_CONFIG.KNOWN_USERS;
 
 // ── State ──────────────────────────────────────────────────────────
-const LAUNCHER_VERSION = 'v12.149';   // v12.149 (DASH-SHOP-FPL): Home dash card gets Shopping (opens Food on Shop) and FPL deadline cards
+const LAUNCHER_VERSION = 'v12.150';   // v12.150 (DASH-2): the dash cards are the Home: one rotating card per app in Customize layout's order, Hide cards button, app tiles removed
+// prev:   // v12.149 (DASH-SHOP-FPL): Home dash card gets Shopping (opens Food on Shop) and FPL deadline cards
 // prev:   // v12.148 (DOGFOOD-1): Needs attention also shows Food's dog food alert (5 days or less); nothing else from Food
 // prev:   // v12.147 (DASH-MONEY): Home dash card Money figures open Money on Spending / Bills
 // prev:   // v12.146 (WX-5): weather laid out as two matching blocks (phone refinement); Today keeps the current temperature without a daily row
@@ -2017,6 +2024,7 @@ function renderHomeGrid() {
     el.style.display = '';
     grid.appendChild(el);
   });
+  try { const b = document.getElementById('dashKeys'); if (b) b._sig = ''; pxHome(); } catch (e) {}   // v12.150: the dash cards follow the order and Show ticks
 }
 
 // Builds the settings panel form: one row per app (order number, width
@@ -5485,38 +5493,70 @@ function pxTileFigs() {
     else pxFig('fantasy', 'Open FPL', '');
   } catch (e) {}
 }
-const PX_DK_COL = { attn: '#C27A00', gym: '#5E9B14', budget: '#0F9D76', fantasy: '#D8213C', petecal: '#5B5BD6', larder: '#C2603A' };
-function pxDash() {
-  const box = document.getElementById('dashKeys'); if (!box) return;
-  const keys = [];
-  try { const n = pxAttentionItems(pxRead()).length; keys.push({ app: 'attn', k: 'Needs attention', b: n ? String(n) : 'All clear', s: n ? (n === 1 ? 'thing due' : 'things due') : 'nothing due', cls: n ? 'warn' : '', go: function () { const a = document.getElementById('attnBox'); if (a && !a.hidden && a.scrollIntoView) a.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }); } catch (e) {}
-  try { const n = pxNextOf('gym', 'session'); keys.push({ app: 'gym', k: 'Gym next session', b: n ? (n.title || 'Workout') : 'Nothing planned', s: n ? pxDayWord(n.date) : '', go: function () { switchTo('gym', document.querySelector('[data-target=gym]')); } }); } catch (e) {}
-  try {
+const PX_DK_COL = { attn: '#C27A00', gym: '#5E9B14', budget: '#0F9D76', fantasy: '#D8213C', petecal: '#5B5BD6', larder: '#C2603A', reading: '#8B4FD6', screen: '#D6336C', fortnight: '#2F6FD0' };
+// v12.150 (DASH-2, Pete 31 Dec 2026): the Home dash card is the whole Home: one card per app in Customize layout's order, each cycling its key figures
+// (every 6.5 s; paused while touched or hovered, off for reduced motion; the dots move it by hand). Tapping a slide opens its app. The tiles below are gone
+// (#homeGrid is hidden; its old figures stay as sinks for the feeds). Hide dash cards collapses the card section (kept per device).
+const PX_DASH_IDX = {};   // card key -> slide now showing (kept across re-draws so a refresh does not jump back to slide 1)
+let PX_DASH_TIMER = null;
+function pxDashCards() {
+  const slot = {}, p2 = function (n) { return String(n).padStart(2, '0'); };
+  const open = function (app, view) { return function () { if (view) pxOpen(app, { view: view }); else switchTo(app, document.querySelector('[data-target=' + app + ']')); }; };
+  const att = (function () { try { const n = pxAttentionItems(pxRead()).length; return [{ b: n ? String(n) : 'All clear', s: n ? (n === 1 ? 'thing due' : 'things due') : 'nothing due', cls: n ? 'warn' : '', go: function () { const a = document.getElementById('attnBox'); if (a && !a.hidden && a.scrollIntoView) a.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }]; } catch (e) { return []; } })();
+  const cards = [{ key: 'attn', app: 'attn', k: 'Needs attention', slides: att }];
+  try {   // Gym
+    const g = TODAY.gym, n = pxNextOf('gym', 'session'), sl = [];
+    if (g && /^Done/.test(g.t)) sl.push({ b: 'Done today', s: g.t.replace(/^Done:\s*/, '') });
+    if (n) sl.push({ b: n.title || 'Workout', s: pxDayWord(n.date) });
+    if (!sl.length) sl.push({ b: 'Nothing planned', s: '' });
+    sl.forEach(function (x) { x.go = open('gym'); }); slot.gym = [{ key: 'gym', app: 'gym', k: 'Gym', slides: sl }];
+  } catch (e) {}
+  try {   // Money: spend left, bills cleared (each opens its own tab)
     const r = pxContractCard('budget', function (x) { return typeof x.clearedBalance === 'number'; }), c = r && r.card;
     if (c) {
       const hasW = typeof c.weekBudget === 'number' && typeof c.weekSpent === 'number', left = hasW ? c.weekBudget - c.weekSpent : c.headroom;
-      const goSpend = function (e) { launchOBAction(e || { stopPropagation: function () {} }, 'openSpendingTab'); };   // v12.147: opens Money on Spending
-      const goBills = function (e) { launchOBAction(e || { stopPropagation: function () {} }, 'openBillsTab'); };   // v12.147: opens Money on Bills
-      keys.push({ app: 'budget', k: hasW ? 'Spend left this week' : 'Headroom', b: pxMoney(left), s: hasW ? 'of ' + pxMoney(c.weekBudget) : '', cls: left < 0 ? 'bad' : '', go: goSpend });
-      keys.push({ app: 'budget', k: 'Bills cleared', b: pxMoney(c.clearedBalance), s: '', cls: c.clearedBalance < 0 ? 'bad' : '', go: goBills });
+      const goSpend = function () { launchOBAction({ stopPropagation: function () {} }, 'openSpendingTab'); }, goBills = function () { launchOBAction({ stopPropagation: function () {} }, 'openBillsTab'); };
+      const sl = [];
+      if (typeof left === 'number') sl.push({ b: pxMoney(left), s: hasW ? 'left this week of ' + pxMoney(c.weekBudget) : 'headroom', cls: left < 0 ? 'bad' : '', go: goSpend });
+      sl.push({ b: pxMoney(c.clearedBalance), s: 'bills cleared', cls: c.clearedBalance < 0 ? 'bad' : '', go: goBills });
+      slot.budget = [{ key: 'budget', app: 'budget', k: 'Money', slides: sl }];
     }
   } catch (e) {}
-  try {   // v12.149 (DASH-SHOP-FPL): Shopping = unticked shopping items + open reminders due within 3 days (what Food's Shop tab lists); opens Food on Shop
+  try {   // Food: shopping (items + reminders due in 3 days, as the Shop tab lists), going off soon, tonight
     const r = pxContractCard('larder', function (x) { return x && typeof x.toBuy === 'number'; }), c = r && r.card;
     if (c) {
-      const lim = new Date(Date.now() + 3 * 86400000), p2 = function (n) { return String(n).padStart(2, '0'); }, limISO = lim.getFullYear() + '-' + p2(lim.getMonth() + 1) + '-' + p2(lim.getDate());
+      const lim = new Date(Date.now() + 3 * 86400000), limISO = lim.getFullYear() + '-' + p2(lim.getMonth() + 1) + '-' + p2(lim.getDate());
       const rem = pxUpcoming('larder').filter(function (u) { return u && u.kind === 'reminder' && u.date && u.date <= limISO; }).length, n = c.toBuy + rem;
-      keys.push({ app: 'larder', k: 'Shopping', b: n ? n + (n === 1 ? ' item' : ' items') : 'Nothing to buy', s: n ? (c.toBuy + (c.toBuy === 1 ? ' to buy' : ' to buy') + (rem ? ' \u00B7 ' + rem + (rem === 1 ? ' reminder' : ' reminders') : '')) : 'List is empty', go: function () { pxOpen('larder', { view: 'shop' }); } });
+      const sl = [{ b: n ? n + (n === 1 ? ' item' : ' items') : 'Nothing to buy', s: n ? c.toBuy + ' to buy' + (rem ? ' \u00B7 ' + rem + (rem === 1 ? ' reminder' : ' reminders') : '') : 'Shopping list is empty', go: open('larder', 'shop') }];
+      const fr = (Array.isArray(c.fresh) ? c.fresh : []).filter(function (x) { return typeof x.d === 'number' && x.d <= 2; }).sort(function (x, y) { return x.d - y.d; });
+      if (fr.length) sl.push({ b: fr.slice(0, 2).map(function (x) { return x.name; }).join(', ') + (fr.length > 2 ? ' +' + (fr.length - 2) : ''), s: fr[0].d < 0 ? 'past its date' : fr[0].d === 0 ? 'goes off today' : fr[0].d === 1 ? 'goes off tomorrow' : 'goes off in 2 days', cls: fr[0].d <= 0 ? 'warn' : '', go: open('larder', 'useup') });
+      if (c.tonight && c.tonight.name) sl.push({ b: c.tonight.name, s: c.tonight.cooked ? 'tonight, cooked' : 'tonight', go: open('larder', 'today') });
+      slot.larder = [{ key: 'larder', app: 'larder', k: 'Food', slides: sl }];
     }
   } catch (e) {}
-  try {
-    const m = pxNextLfc();
-    if (m) {
-      const d = new Date(m.ko), when = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' \u00B7 ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-      keys.push({ app: 'fantasy', k: 'Next Liverpool match', b: m.home ? 'LIV v ' + m.opp : m.opp + ' v LIV', s: (m.live ? 'Live now' : when), go: function () { switchTo('fantasy', document.querySelector('[data-target=fantasy]')); } });
-    }
+  try {   // Read
+    const rd = TODAY.reading; slot.reading = [{ key: 'reading', app: 'reading', k: 'Read', slides: [{ b: rd ? rd.t : 'Open Read', s: rd ? rd.m : '', go: open('reading') }] }];
   } catch (e) {}
-  try {   // v12.149 (DASH-SHOP-FPL): next FPL gameweek deadline with a countdown; amber inside 24 hours
+  try {   // Work (Fortnight)
+    const f = TODAY.fort; slot.fortnight = [{ key: 'fortnight', app: 'fortnight', k: 'Work', slides: [{ b: f ? f.t : 'Open Work', s: f ? f.m : '', go: function () { launchFortnightTab({ stopPropagation: function () {} }, 'live'); } }] }];
+  } catch (e) {}
+  try {   // Media: next gig, watchlist
+    const cr = pxContractCard('screen', function (x) { return x && typeof x.watchlistCount === 'number'; }), c = cr && cr.card;
+    const n = pxNextOf('live'), sl = [];
+    if (n) sl.push({ b: n.title || 'Gig', s: pxDayWord(n.date) + (n.sub ? ' \u00B7 ' + n.sub : ''), go: open('screen') });
+    if (c) sl.push({ b: c.watchlistCount + ' on watchlist', s: n ? '' : 'No gigs booked', go: open('screen') });
+    if (!sl.length) sl.push({ b: 'Open Media', s: '', go: open('screen') });
+    slot.screen = [{ key: 'screen', app: 'screen', k: 'Media', slides: sl }];
+  } catch (e) {}
+  try {   // PeteCal: next event, today's count
+    const r = pxContractCard('petecal', function (x) { return typeof x.today === 'number'; }), c = r && r.card, sl = [];
+    if (c && c.next && c.next.title) sl.push({ b: c.next.title, s: (c.next.date ? pxDayWord(c.next.date) : 'Today') + (c.next.time ? ' \u00B7 ' + c.next.time : ''), go: open('petecal') });
+    if (c) sl.push({ b: c.left > 0 ? c.left + ' left today' : (c.today ? 'Done for today' : 'Nothing on today'), s: '', go: open('petecal') });
+    if (!sl.length) sl.push({ b: 'Open PeteCal', s: '', go: open('petecal') });
+    slot.petecal = [{ key: 'petecal', app: 'petecal', k: 'PeteCal', slides: sl }];
+  } catch (e) {}
+  try {   // FPL deadline, then Liverpool next match (both belong to the Fantasy app's place in the order)
+    const out = [];
     let gw = null, dl = null; const o = pxFeedRead('fantasy');
     if (o && o.nextGw != null && o.nextDeadline) { gw = o.nextGw; dl = new Date(o.nextDeadline); }
     if (!dl || isNaN(dl.getTime()) || dl.getTime() <= Date.now()) {
@@ -5526,24 +5566,62 @@ function pxDash() {
     if (dl) {
       const ms = dl.getTime() - Date.now(), mins = Math.floor(ms / 60000), dd = Math.floor(mins / 1440), hh = Math.floor((mins % 1440) / 60), mm = mins % 60;
       const left = dd >= 1 ? dd + (dd === 1 ? ' day ' : ' days ') + hh + ' h' : hh >= 1 ? hh + ' h ' + mm + ' min' : mm + ' min';
-      const when = dl.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' \u00B7 ' + dl.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-      keys.push({ app: 'fantasy', k: gw != null ? 'GW ' + gw + ' deadline' : 'FPL deadline', b: 'in ' + left, s: when, cls: ms < 86400000 ? 'warn' : '', go: function () { pxOpen('fantasy', { view: 'squad' }); } });
+      out.push({ key: 'fpl', app: 'fantasy', k: gw != null ? 'GW ' + gw + ' deadline' : 'FPL deadline', slides: [{ b: 'in ' + left, s: dl.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' \u00B7 ' + dl.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), cls: ms < 86400000 ? 'warn' : '', go: function () { pxOpen('fantasy', { view: 'squad' }); } }] });
     }
+    const m = pxNextLfc();
+    if (m) {
+      const d = new Date(m.ko), when = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' \u00B7 ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      out.push({ key: 'lfc', app: 'fantasy', k: 'Next Liverpool match', slides: [{ b: m.home ? 'LIV v ' + m.opp : m.opp + ' v LIV', s: m.live ? 'Live now' : when, go: open('fantasy') }] });
+    }
+    if (out.length) slot.fantasy = out;
   } catch (e) {}
-  try {   // v12.137 (PETECAL-1, v1.00-T12): next event in the dash card
-    const r = pxContractCard('petecal', function (x) { return typeof x.today === 'number'; }), c = r && r.card;
-    if (c && c.next && c.next.title) keys.push({ app: 'petecal', k: 'Next event', b: c.next.title, s: (c.next.date ? pxDayWord(c.next.date) : 'Today') + (c.next.time ? ' \u00B7 ' + c.next.time : ''), go: function () { switchTo('petecal', document.querySelector('[data-target=petecal]')); } });
-  } catch (e) {}
-  const sig = JSON.stringify(keys.map(function (x) { return [x.k, x.b, x.s, x.cls, x.app]; }));
-  if (box._sig === sig) return; box._sig = sig;
-  box.textContent = '';
-  keys.forEach(function (x) {
-    const d = pxEl('div', 'dk'); d.style.setProperty('--dk-c', PX_DK_COL[x.app] || ''); d.appendChild(pxEl('div', 'k', x.k)); d.appendChild(pxEl('b', x.cls || '', x.b)); if (x.s) d.appendChild(pxEl('small', '', x.s));
-    d.setAttribute('role', 'button'); d.tabIndex = 0; d.addEventListener('click', x.go); d.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); x.go(); } });
-    box.appendChild(d);
+  // the order and the Show ticks come from Customize layout (the same ones the old tiles used)
+  const apps = layoutConfig ? layoutConfig.apps.filter(layoutCardShown).slice().sort(function (a, b) { return a.order - b.order; }).map(function (a) { return a.id; }) : ['gym', 'budget', 'larder', 'reading', 'screen', 'petecal', 'fortnight', 'fantasy'];
+  apps.forEach(function (id) { (slot[id] || []).forEach(function (c) { if (c.slides.length) cards.push(c); }); });
+  return cards;
+}
+function pxDashRotate() {
+  document.querySelectorAll('#dashKeys .dk[data-n]').forEach(function (d) {
+    if (d._hold || d.matches(':hover') || d.contains(document.activeElement)) return;
+    pxDashShow(d, (PX_DASH_IDX[d.dataset.key] || 0) + 1);
   });
 }
-function pxHome() { try { pxTileFigs(); } catch (e) {} try { pxDash(); } catch (e) {} }
+function pxDashShow(d, i) {
+  const sl = d.querySelectorAll('.sl'), dt = d.querySelectorAll('.dots i'), n = sl.length; if (!n) return;
+  i = ((i % n) + n) % n; PX_DASH_IDX[d.dataset.key] = i;
+  sl.forEach(function (x, j) { x.classList.toggle('on', j === i); }); dt.forEach(function (x, j) { x.classList.toggle('on', j === i); });
+}
+function pxDash() {
+  const box = document.getElementById('dashKeys'); if (!box) return;
+  const cards = pxDashCards();
+  const sig = JSON.stringify(cards.map(function (c) { return [c.key, c.k, c.slides.map(function (x) { return [x.b, x.s, x.cls]; })]; }));
+  if (box._sig === sig) return; box._sig = sig;
+  box.textContent = '';
+  cards.forEach(function (c) {
+    const d = pxEl('div', 'dk'); d.style.setProperty('--dk-c', PX_DK_COL[c.app] || ''); d.dataset.key = c.key; d.appendChild(pxEl('div', 'k', c.k));
+    const cur = Math.min(PX_DASH_IDX[c.key] || 0, c.slides.length - 1);
+    c.slides.forEach(function (x, i) { const sl = pxEl('div', 'sl' + (i === cur ? ' on' : '')); sl.appendChild(pxEl('b', x.cls || '', x.b)); if (x.s) sl.appendChild(pxEl('small', '', x.s)); d.appendChild(sl); });
+    d.setAttribute('role', 'button'); d.tabIndex = 0;
+    const go = function () { const x = c.slides[PX_DASH_IDX[c.key] || 0] || c.slides[0]; if (x && x.go) x.go(); };
+    d.addEventListener('click', go); d.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    if (c.slides.length > 1) {
+      d.dataset.n = c.slides.length;
+      const dots = pxEl('div', 'dots'); c.slides.forEach(function (x, i) { const t = pxEl('i', i === cur ? 'on' : ''); t.addEventListener('click', function (e) { e.stopPropagation(); pxDashShow(d, i); }); dots.appendChild(t); }); d.appendChild(dots);
+      d.addEventListener('touchstart', function () { d._hold = true; }, { passive: true }); d.addEventListener('touchend', function () { setTimeout(function () { d._hold = false; }, 4000); }, { passive: true });
+    }
+    box.appendChild(d);
+  });
+  if (!PX_DASH_TIMER) PX_DASH_TIMER = setInterval(function () { if (!document.hidden && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) pxDashRotate(); }, 6500);
+}
+// Hide / show the whole card section (per device)
+function pxDashCollapse(toggle) {
+  const el = document.getElementById('dashCard'); if (!el) return;
+  let off = false; try { off = localStorage.getItem('pal_dash_collapsed') === '1'; } catch (e) {}
+  if (toggle) { off = !off; try { localStorage.setItem('pal_dash_collapsed', off ? '1' : '0'); } catch (e) {} }
+  el.classList.toggle('dash-off', off);
+  const b = document.getElementById('dashToggle'); if (b) { b.textContent = off ? 'Show cards \u25BE' : 'Hide cards \u25B4'; b.setAttribute('aria-expanded', off ? 'false' : 'true'); }
+}
+function pxHome() { try { pxTileFigs(); } catch (e) {} try { pxDash(); } catch (e) {} try { pxDashCollapse(false); } catch (e) {} }
 setInterval(pxHome, 30000);
 setInterval(function () { if (!document.hidden && typeof ffxLoad === 'function') ffxLoad().then(pxHome, pxHome); }, 30 * 60000);
 setTimeout(function () { try { ffxLoad().then(pxHome, pxHome); } catch (e) {} }, 5000);
