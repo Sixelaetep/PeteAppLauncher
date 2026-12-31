@@ -1,4 +1,4 @@
-/* pal-football.js v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -63,6 +63,9 @@
       '.fb-bench .fb-p{max-width:none}.fb-bl{grid-column:1/-1;text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.75);margin-bottom:2px}',
       '.fb-bd{width:auto;vertical-align:middle;margin:0 4px}.fb-fx .h .fb-bd{margin:0 0 0 4px}.fb-tabs .fb-bd{margin:0 4px 0 0;vertical-align:-3px}.fb-pl{display:block}.fb-note{font:400 12px/1.45 var(--f);color:var(--ink3);padding:6px 2px}',
       '.fb-legend{font-size:10.5px;color:var(--ink3);margin-top:6px;line-height:1.5}',
+      '.fb-tl{display:flex;align-items:flex-start;gap:8px;margin:2px 0}.fb-tlb{flex:0 0 38px;font:700 10px var(--f);letter-spacing:.04em;color:var(--ink2);padding-top:6px}.fb-tld{display:flex;flex-wrap:wrap;min-width:0}',
+      '.fb-dot{width:22px;height:22px;padding:0;border:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}.fb-dot:before{content:"";width:10px;height:10px;border-radius:50%;box-sizing:border-box;background:var(--ink3)}',
+      '.fb-dot.W:before{background:var(--accent2,#3E8B63)}.fb-dot.D:before{background:var(--accent5,#B07A22)}.fb-dot.L:before{background:var(--accent3,#C6453A)}.fb-dot.F:before{background:transparent;border:1.5px solid var(--ink3)}.fb-dot.N:before{width:14px;height:14px;background:#fff;border:3px solid #C8102E}',
       '.fb-fxd{font:700 11px var(--f);letter-spacing:.03em;text-transform:uppercase;color:var(--ink2);margin:10px 0 4px}',
       '.fb-fx{display:grid;grid-template-columns:minmax(0,1fr) 64px minmax(0,1fr) 38px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--sep);font-size:13px}',
       '.fb-fxd+.fb-fx{border-top:0}.fb-fx .h{text-align:right;font-weight:600}.fb-fx .a{font-weight:600}.fb-fx .s{text-align:center;font-weight:700}.fb-fx .k{text-align:center;color:var(--ink2);font-weight:500}.fb-fx .st{text-align:right;font-size:11px;color:var(--ink3)}',
@@ -274,8 +277,39 @@
   }
 
   /* ---------- tab: LFC fixtures and table ---------- */
+  /* v1.09: with the app's list of every match (summary.lfc.mt), fixtures cover all competitions and a season timeline sits underneath */
+  function mtRow(m, X) {
+    var home = m[3] === 1, done = m[7] === 1, lv = m[8] === 1, k = m[2] ? new Date(m[2]) : null, ok = m[10] || '';
+    var when = k && isFinite(k.getTime()) ? k.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + (done ? '' : ' \u00B7 ' + k.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })) : 'TBC';
+    var sc = (done || lv) && m[5] !== '' && m[6] !== '' ? (m[5] + '-' + m[6]) : '', r = m[9] === 'W' ? ' \u2705' : m[9] === 'L' ? ' \u274C' : m[9] === 'D' ? ' \u2796' : '';
+    var ob = ok ? badge(ok, 18) : '';
+    return '<div class="fb-fx' + (lv ? ' live' : '') + '" data-mid="' + esc(m[0]) + '" style="grid-template-columns:minmax(0,1fr) auto;cursor:pointer"><span><b>' + (home ? badge('LIV', 18) + 'LIV v ' + esc(m[4]) + ob : ob + esc(m[4]) + ' v LIV' + badge('LIV', 18)) + '</b>' + (sc ? ' <b class="s">' + esc(sc) + '</b>' : '') + r + (lv ? ' <span class="st">LIVE</span>' : '') + '</span><span class="st">' + esc(m[1]) + ' \u00B7 ' + esc(when) + '</span></div>';
+  }
+  function mtTimeline(mt) {
+    var slugs = [], nx = null;
+    mt.forEach(function (m) { if (slugs.indexOf(m[1]) < 0) slugs.push(m[1]); if (!nx && m[7] !== 1) nx = m[0]; });
+    slugs.sort(function (a, b) { return (a === 'PL' ? 0 : 1) - (b === 'PL' ? 0 : 1); });
+    var h = '<div class="fb-fxd">Season timeline</div>';
+    slugs.forEach(function (sl) {
+      h += '<div class="fb-tl"><span class="fb-tlb">' + esc(sl) + '</span><span class="fb-tld">' + mt.filter(function (m) { return m[1] === sl; }).map(function (m) {
+        var c = m[7] === 1 ? (m[9] || 'D') : m[0] === nx ? 'N' : 'F';
+        return '<button type="button" class="fb-dot ' + c + '" data-mid="' + esc(m[0]) + '" aria-label="' + esc(m[1] + ': ' + (m[3] === 1 ? 'Liverpool v ' + m[4] : m[4] + ' v Liverpool') + (m[7] === 1 ? ', ' + m[5] + '-' + m[6] : '')) + '"></button>';
+      }).join('') + '</span></div>';
+    });
+    return h + '<div class="fb-note" style="margin-top:6px">Green win \u00B7 amber draw \u00B7 red defeat \u00B7 ringed = next match \u00B7 hollow = still to play. Tap a dot or a match to open it in the FPL app.</div>';
+  }
   function tabLt() {
-    var X = ffx();
+    var X = ffx(), lf = (ext() || {}).lfc, mt = lf && Array.isArray(lf.mt) && lf.mt.length ? lf.mt : null;
+    if (mt && X && X.fx && X.teams) return tabLtAll(X, mt);
+    return tabLtFpl(X);
+  }
+  function tabLtAll(X, mt) {
+    var done = mt.filter(function (m) { return m[7] === 1; }), todo = mt.filter(function (m) { return m[7] !== 1; });
+    var main = '<div class="fb-cap"><span>Liverpool, all competitions</span><span></span></div>' + asOf() + done.slice(-3).map(function (m) { return mtRow(m, X); }).join('') +
+      (todo.length ? '<div class="fb-fxd">Coming up</div>' + todo.slice(0, 6).map(function (m) { return mtRow(m, X); }).join('') : '<div class="fb-note">No more fixtures stored.</div>') + mtTimeline(mt);
+    return ltWrap(X, main);
+  }
+  function tabLtFpl(X) {
     if (!X || !X.fx || !X.teams) return '<div class="fb-body"><div class="fb-note">' + (X && X.err ? 'Fixtures could not be read: ' + esc(X.err) : 'Reading the fixtures\u2026') + '</div></div>';
     var liv = null; Object.keys(X.teams).forEach(function (k) { if (X.teams[k] === 'LIV') liv = Number(k); });
     var mine = X.fx.filter(function (f) { return f.team_h === liv || f.team_a === liv; }).sort(function (a, b) { return String(a.kickoff_time || '').localeCompare(String(b.kickoff_time || '')); });
@@ -290,6 +324,10 @@
       return '<div class="fb-fx' + (lv ? ' live' : '') + '" style="grid-template-columns:minmax(0,1fr) auto"><span><b>' + (home ? badge('LIV', 18) + 'LIV v ' + opp + badge(X.teams[f.team_a], 18) : badge(X.teams[f.team_h], 18) + opp + ' v LIV' + badge('LIV', 18)) + '</b>' + (sc ? ' <b class="s">' + sc + '</b>' : '') + res + (lv ? ' \u25CF ' + (f.minutes || '') + '\u2019' : '') + '</span><span class="st">' + esc(when) + '</span></div>';
     };
     var main = '<div class="fb-cap"><span>Liverpool, Premier League</span><span></span></div>' + asOf() + past.map(row).join('') + (next.length ? '<div class="fb-fxd">Coming up</div>' + next.map(row).join('') : '<div class="fb-note">No more fixtures in the FPL feed.</div>');
+    return ltWrap(X, main);
+  }
+  function ltWrap(X, main) {
+    var isDone = function (f) { return f.finished || f.finished_provisional; };
     // league table from this season's finished results
     var T = {}; Object.keys(X.teams).forEach(function (k) { T[k] = { n: X.teams[k], p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }; });
     X.fx.forEach(function (f) {
@@ -325,6 +363,8 @@
     if (el._fbWired) return; el._fbWired = true;
     el.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('.fb-tabs')) return;
+      var mid = e.target.closest && e.target.closest('[data-mid]');   // v1.09: a match or a timeline dot opens that match in the app
+      if (mid) { try { if (typeof pxOpen === 'function') pxOpen('fantasy', { view: 'liverpool', id: 'matches', match: mid.getAttribute('data-mid') }); } catch (x) {} return; }
       try { if (typeof pxOpen === 'function') pxOpen('fantasy', { view: S.tab === 'lfc' || S.tab === 'lt' ? 'liverpool' : 'squad', id: S.tab === 'lt' ? 'matches' : (S.tab === 'lfc' ? 'overview' : undefined) }); } catch (x) {}
     });
   }
@@ -343,5 +383,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.08' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.09' };
 })();
