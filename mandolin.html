@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#14533C">
-<title>Mandolin v1.00</title>
-<link rel="stylesheet" href="vendor/abcjs-audio.css">
+<title>Mandolin v1.01</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314533C'/><text x='16' y='23' font-size='19' text-anchor='middle'>M</text></svg>">
 <style>
 :root{--bg:#F3F6F2;--surface:#FFFFFF;--surface2:#E9EFEA;--border:#D5DED8;--sep:#E3EAE5;--acc:#14533C;--accTx:#FFFFFF;--ink:#13251D;--ink2:#33423B;--ink3:#4B5A53;--amber:#B45309;--red:#B42318;--ok:#1F7A4D;--pal-rail:232px;--nav-h:60px;
@@ -55,7 +54,6 @@ label.l{display:block;font:700 12px var(--f);color:var(--ink3);margin:10px 0 4px
 #score svg{max-width:100%}
 .abcjs-note.hl,.abcjs-rest.hl,.hl{fill:#B45309!important;stroke:#B45309!important}
 #audio{margin-top:8px}
-.abcjs-inline-audio .abcjs-midi-tempo{width:3.4em!important;min-height:0}
 .timer{font:700 40px var(--f);letter-spacing:-.01em}
 .err{color:var(--red);font-size:13px;margin:6px 0}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--surface);border-top:1px solid var(--border);display:flex;padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -100,15 +98,15 @@ html.pal-rail-min #side .brand{justify-content:center;padding:0 0 18px}
 <script src="vendor/abcjs-basic-min.js"></script>
 <script>try{PalRail.init({logo:'#side .brand',app:'mandolin',bottom:['#sync-chip','#side button[data-v="settings"]']});}catch(e){}</script>
 <script>
-var PAL_APP_VERSION = '1.00';
+var PAL_APP_VERSION = '1.01';
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'mandolin', name: 'Mandolin', version: PAL_APP_VERSION }); } catch (e) {}
-/* v1.00 (MAN-1, 31 Dec 2026): the first release. Tunes: search TheSession.org (name, tune number or link) or paste ABC; each tune has a status (To learn, Learning, Learnt, Polished) and a best tempo. Practise: notation and mandolin tab (GDAE) from abcjs, play with tempo and loop, a practice timer. Log: practice sessions by timer or by hand, streak, minutes this week, 14-day chart. Saved on the device and in Supabase table pal_mandolin (records tune_<id>, sess_<id>); publishes a launcher contract (streak, tunes by status). Not in this release: lesson plan, microphone listening and feedback, sheet music upload. */
+/* v1.01 (MAN-2, 31 Dec 2026, fixes v1.00-T3 and v1.00-T5/T4 sound): playback no longer depends on abcjs' downloaded instrument sounds (they gave no sound): the tune is now played by a built-in plucked-string synth (Web Audio, no download) with Play/Stop, tempo percent and Loop; the highlight follows the notes. Search asks for 50 results at a time, shows how many TheSession found and has a More results button. v1.00 (MAN-1, 31 Dec 2026): the first release. Tunes: search TheSession.org (name, tune number or link) or paste ABC; each tune has a status (To learn, Learning, Learnt, Polished) and a best tempo. Practise: notation and mandolin tab (GDAE) from abcjs, play with tempo and loop, a practice timer. Log: practice sessions by timer or by hand, streak, minutes this week, 14-day chart. Saved on the device and in Supabase table pal_mandolin (records tune_<id>, sess_<id>); publishes a launcher contract (streak, tunes by status). Not in this release: lesson plan, microphone listening and feedback, sheet music upload. */
 </script>
 <script>
 var LS_KEY = 'mandolin_v1', LS_TIMER = 'mandolin_timer_v1';
 var STATUS = [['tolearn', 'To learn'], ['learning', 'Learning'], ['learnt', 'Learnt'], ['polished', 'Polished']];
 var D = { tunes: [], sessions: [] };
-var UI = { view: 'tunes', tuneId: null, filter: 'all', q: '', results: [], searching: false, searchErr: '', logForm: false };
+var UI = { view: 'tunes', tuneId: null, filter: 'all', q: '', results: [], searching: false, searchErr: '', logForm: false, page: 1, pages: 1, total: 0 };
 var tuneTable = null, sessTable = null, synced = false;
 
 function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -222,6 +220,8 @@ function viewTunes() {
       var have = liveTunes().some(function (t) { return t.sid && String(t.sid) === String(r.id); });
       h += '<div class="tune"><div class="grow"><div class="nm">' + esc(r.name) + '</div><div class="muted">' + esc(r.type || '') + ' · <a href="https://thesession.org/tunes/' + esc(r.id) + '" target="_blank" rel="noopener">TheSession #' + esc(r.id) + '</a></div></div>' + (have ? '<span class="muted">In your tunes</span>' : '<button class="btn sm" type="button" onclick="addFromSession(' + i + ')">Add</button>') + '</div>';
     });
+    if (UI.page < UI.pages) h += '<div class="row" style="margin-top:8px"><button class="btn sm" type="button" onclick="moreResults()">More results</button><span class="muted">Showing ' + UI.results.length + ' of ' + UI.total + '</span></div>';
+    else h += '<div class="muted" style="margin-top:8px">' + UI.results.length + ' found</div>';
     h += '</div>';
   }
   h += '</div>';
@@ -243,16 +243,24 @@ function viewTunes() {
 function setFilter(f) { UI.filter = f; paint(); }
 function doSearch(ev) {
   if (ev) ev.preventDefault();
-  var q = ($('q').value || '').trim(); UI.q = q; UI.searchErr = ''; UI.results = [];
+  var q = ($('q').value || '').trim(); UI.q = q; UI.searchErr = ''; UI.results = []; UI.page = 1; UI.pages = 1; UI.total = 0;
   if (!q) { paint(); return false; }
   var m = /thesession\.org\/tunes\/(\d+)/i.exec(q) || /^#?(\d{1,6})$/.exec(q);
   UI.searching = true; paint();
   var p;
   if (m) p = fetchJson('https://thesession.org/tunes/' + m[1] + '?format=json').then(function (j) { UI.results = [{ id: j.id, name: j.name, type: j.type }]; });
-  else p = fetchJson('https://thesession.org/tunes/search?format=json&perpage=20&q=' + encodeURIComponent(q)).then(function (j) { UI.results = (j.tunes || []).map(function (t) { return { id: t.id, name: t.name, type: t.type }; }); if (!UI.results.length) UI.searchErr = 'No tunes found for "' + q + '".'; });
+  else p = searchPage(q, 1);
   p.catch(function () { UI.searchErr = 'Could not reach TheSession.org from here. You can still paste ABC, or open thesession.org, find the tune and paste its number or link.'; }).then(function () { UI.searching = false; paint(); });
   return false;
 }
+function searchPage(q, page) {
+  return fetchJson('https://thesession.org/tunes/search?format=json&perpage=50&page=' + page + '&q=' + encodeURIComponent(q)).then(function (j) {
+    UI.results = UI.results.concat((j.tunes || []).map(function (t) { return { id: t.id, name: t.name, type: t.type }; }));
+    UI.page = +j.page || page; UI.pages = +j.pages || 1; UI.total = +j.total || UI.results.length;
+    if (!UI.results.length) UI.searchErr = 'No tunes found for "' + q + '". TheSession may list it under another name: try one word, such as kerry.';
+  });
+}
+function moreResults() { UI.searching = true; paint(); searchPage(UI.q, UI.page + 1).catch(function () { UI.searchErr = 'Could not load more results.'; }).then(function () { UI.searching = false; paint(); }); }
 function fetchJson(url) {
   return fetch(url, { headers: { Accept: 'application/json' } }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
 }
@@ -294,7 +302,7 @@ function savePaste() {
 }
 
 /* ---- Practise ---- */
-var vis = null, synthCtl = null;
+var vis = null;
 function curTune() { return tuneById(UI.tuneId) || null; }
 function viewPractise() {
   var t = curTune();
@@ -315,14 +323,7 @@ function drawScore() {
     var w = $('score').clientWidth || 700, res = ABCJS.renderAbc('score', t.abc, { responsive: 'resize', add_classes: true, staffwidth: w < 560 ? 430 : 700, tablature: [{ instrument: 'violin', label: 'Mandolin', tuning: ['G,', 'D', 'A', 'e'] }] });
     vis = res && res[0];
     if (!vis) return;
-    if (ABCJS.synth && ABCJS.synth.supportsAudio()) {
-      var cursor = { _last: [], beforeStart: function () {}, onStart: function () {}, onFinished: function () { this.clear(); }, onBeat: function () {},
-        clear: function () { this._last.forEach(function (e) { e.classList.remove('hl'); }); this._last = []; },
-        onEvent: function (ev) { this.clear(); var self = this; (ev.elements || []).forEach(function (g) { (g || []).forEach(function (e) { e.classList.add('hl'); self._last.push(e); }); }); } };
-      synthCtl = new ABCJS.synth.SynthController();
-      synthCtl.load('#audio', cursor, { displayLoop: true, displayRestart: true, displayPlay: true, displayProgress: true, displayWarp: true });
-      synthCtl.setTune(vis, false, { chordsOff: true, program: 25 }).catch(function () { var e = $('audioErr'); if (e) e.textContent = 'Playback could not start (it needs a connection for the instrument sounds).'; });
-    } else { $('audioErr').textContent = 'This browser cannot play the tune.'; }
+    playerUi();
   } catch (e) { $('score').innerHTML = '<div class="err">Could not draw this ABC: ' + esc(e.message || e) + '</div>'; }
 }
 function setStatus(v) { var t = curTune(); if (!t) return; t.status = v; push('tune', touch(t)); toast('Status: ' + statusLabel(v)); }
@@ -333,6 +334,60 @@ function delTune() {
   t._deleted = true; touch(t); saveLocal(); publish(); UI.tuneId = null;
   try { mkTables(); if (PalSync.hasSession()) tuneTable.tombstone(t.id, t).catch(chipErr); } catch (e) {}
   go('tunes');
+}
+
+/* ---- player: built-in plucked-string synth (no downloads) ---- */
+var P = { ctx: null, playing: false, pct: 100, loop: false, cb: null, srcs: [], last: [], cache: {}, endT: 0 };
+try { P.pct = parseInt(localStorage.getItem('mandolin_pct'), 10) || 100; P.loop = localStorage.getItem('mandolin_loop') === '1'; } catch (e) {}
+function playerUi() {
+  stopPlay();
+  var a = $('audio'); if (!a) return;
+  var base = (vis && vis.getBpm && vis.getBpm()) || 100;
+  a.innerHTML = '<div class="row" style="margin-top:6px"><button class="btn pri" type="button" id="pbtn" onclick="togglePlay()">Play</button><label class="row" style="gap:8px;flex:1;min-width:180px"><span class="muted" style="white-space:nowrap">Tempo <b id="ptxt"></b></span><input id="pr" type="range" min="40" max="130" step="5" value="' + P.pct + '" style="flex:1;min-height:44px;padding:0" aria-label="Tempo percent" oninput="setPct(this.value)"></label><label class="row" style="gap:6px"><input type="checkbox" id="ploop"' + (P.loop ? ' checked' : '') + ' style="width:22px;height:22px;min-height:0" onchange="setLoop(this.checked)"><span>Loop</span></label></div>';
+  P.base = base; setPct(P.pct);
+}
+function setPct(v) { P.pct = Math.max(40, Math.min(130, parseInt(v, 10) || 100)); try { localStorage.setItem('mandolin_pct', P.pct); } catch (e) {} var t = $('ptxt'); if (t) t.textContent = P.pct + '% (' + Math.round((P.base || 100) * P.pct / 100) + ' bpm)'; if (P.playing) { var l = P.loop; stopPlay(); P.loop = l; startPlay(); } }
+function setLoop(on) { P.loop = !!on; try { localStorage.setItem('mandolin_loop', on ? '1' : '0'); } catch (e) {} }
+function togglePlay() { if (P.playing) stopPlay(); else startPlay(); }
+function ksBuffer(freq, dur) {
+  var key = freq.toFixed(1) + '_' + Math.ceil(dur * 10), c = P.cache[key]; if (c) return c;
+  var sr = P.ctx.sampleRate, len = Math.max(Math.floor(sr * Math.min(dur + 0.25, 2.2)), 64), buf = P.ctx.createBuffer(1, len, sr), out = buf.getChannelData(0), k;
+  for (var s = 0; s < 2; s++) {   // a mandolin course is two strings, slightly apart
+    var f = freq * (s ? 1.0035 : 0.9965), N = Math.max(2, Math.round(sr / f)), d = new Float32Array(N), prev = 0;
+    for (k = 0; k < N; k++) d[k] = Math.random() * 2 - 1;
+    for (k = 0; k < len; k++) { var i = k % N, nx = d[(i + 1) % N], v = 0.5 * (d[i] + nx) * 0.9965; d[i] = v; out[k] += v * 0.5; }
+  }
+  var fade = Math.min(Math.floor(sr * 0.05), len); for (k = 0; k < fade; k++) out[len - 1 - k] *= k / fade;
+  P.cache[key] = buf; return buf;
+}
+function startPlay() {
+  if (!vis) return;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { var e = $('audioErr'); if (e) e.textContent = 'This browser cannot play sound.'; return; }
+  try {
+    if (!P.ctx) P.ctx = new AC();
+    if (P.ctx.resume) P.ctx.resume();
+    var q = (P.base || 100) * P.pct / 100, wholeSec = 240 / q, seq = vis.setUpAudio({}), notes = [], end = 0, t0 = P.ctx.currentTime + 0.15;
+    (seq.tracks || []).forEach(function (tr) { tr.forEach(function (n) { if (n.cmd === 'note' && n.pitch != null) { notes.push(n); end = Math.max(end, n.start + n.duration); } }); });
+    notes.forEach(function (n) {
+      var src = P.ctx.createBufferSource(), g = P.ctx.createGain(), dur = n.duration * wholeSec;
+      src.buffer = ksBuffer(440 * Math.pow(2, (n.pitch - 69) / 12), dur);
+      g.gain.value = Math.min(1, (n.volume || 90) / 127) * 1.3; src.connect(g); g.connect(P.ctx.destination);
+      var st = t0 + n.start * wholeSec; src.start(st); src.stop(st + dur + 0.3); P.srcs.push(src);
+    });
+    P.playing = true; var b = $('pbtn'); if (b) b.textContent = 'Stop';
+    P.cb = new ABCJS.TimingCallbacks(vis, { qpm: q, extraMeasuresAtBeginning: 0, eventCallback: function (ev) {
+      if (!ev) { var again = P.loop; stopPlay(); if (again) startPlay(); return 'continue'; }
+      clearHl(); (ev.elements || []).forEach(function (g2) { (g2 || []).forEach(function (el) { el.classList.add('hl'); P.last.push(el); }); });
+    } });
+    setTimeout(function () { if (P.playing && P.cb) P.cb.start(); }, 150);
+  } catch (e) { var er = $('audioErr'); if (er) er.textContent = 'Playback could not start: ' + (e.message || e); stopPlay(); }
+}
+function clearHl() { P.last.forEach(function (el) { el.classList.remove('hl'); }); P.last = []; }
+function stopPlay() {
+  try { if (P.cb) P.cb.stop(); } catch (e) {} P.cb = null;
+  P.srcs.forEach(function (s) { try { s.stop(); } catch (e) {} }); P.srcs = [];
+  P.playing = false; clearHl(); var b = $('pbtn'); if (b) b.textContent = 'Play';
 }
 
 /* ---- timer ---- */
