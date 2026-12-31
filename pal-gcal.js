@@ -1,5 +1,5 @@
 /*
- * pal-gcal.js — PGC-002 (v5.0, GCAL-AUTH-001: new OPT-IN authMode:'explicit'. In that mode this library NEVER starts a Google sign-in or opens an authentication window by itself — no tap/key listeners, no timers, no lifecycle (visibilitychange) renewals, no renewal from an API call. A stored token is restored while it is valid; when it has expired the library only reports it (onAuthRequired, getAuthState) and signIn() — called from a deliberate tap — is the only thing that starts authentication. A failed or blocked sign-in is reported once and never retried. Added: getAuthState(), diagnostics(), onAuthRequired callback; init() is now idempotent (no second token client, one lifecycle listener). Default mode is unchanged ('quiet' = v4.1 behaviour), so existing apps behave exactly as before; v4.1, R36.1: an automatic renewal never fires without a tap — Google's renewal opens a small window and the browser's popup blocker asks 'allow pop-ups?' when that happens on its own, so a renewal now waits for the next tap or key press and runs inside it; requestTokenRefresh does nothing while the token is still good. v4, R36: fewer sign-in prompts — the token is kept across reloads until it expires, automatic renewals use prompt 'none' so they never show a screen, a manual sign-in only shows the consent screen the first time, an expired token is renewed quietly before an API call and when the app comes back to the foreground, and a renewal that fails is reported through onAuthError; optional init option loginHint. All additive; v3 callers behave as before; v2: updateEvent gains optional expectEtag, GIG-102;
+ * pal-gcal.js — PGC-002 (v5.1, PETECAL-27: new opt-in SERVER mode (init serverUrl + setServerJwt, with authMode:'explicit'). A one-off tap on Connect uses Google's code flow; the long-lived Google login is kept on the server (Edge Function pal-gcal-token) and the app asks it for a fresh one-hour token when it opens, when you return to it, shortly before expiry and after a 401, so no tap or window is needed again. Without serverUrl nothing changes. v5.0, GCAL-AUTH-001: new OPT-IN authMode:'explicit'. In that mode this library NEVER starts a Google sign-in or opens an authentication window by itself — no tap/key listeners, no timers, no lifecycle (visibilitychange) renewals, no renewal from an API call. A stored token is restored while it is valid; when it has expired the library only reports it (onAuthRequired, getAuthState) and signIn() — called from a deliberate tap — is the only thing that starts authentication. A failed or blocked sign-in is reported once and never retried. Added: getAuthState(), diagnostics(), onAuthRequired callback; init() is now idempotent (no second token client, one lifecycle listener). Default mode is unchanged ('quiet' = v4.1 behaviour), so existing apps behave exactly as before; v4.1, R36.1: an automatic renewal never fires without a tap — Google's renewal opens a small window and the browser's popup blocker asks 'allow pop-ups?' when that happens on its own, so a renewal now waits for the next tap or key press and runs inside it; requestTokenRefresh does nothing while the token is still good. v4, R36: fewer sign-in prompts — the token is kept across reloads until it expires, automatic renewals use prompt 'none' so they never show a screen, a manual sign-in only shows the consent screen the first time, an expired token is renewed quietly before an API call and when the app comes back to the foreground, and a renewal that fails is reported through onAuthError; optional init option loginHint. All additive; v3 callers behave as before; v2: updateEvent gains optional expectEtag, GIG-102;
  * v3: listEvents gains singleEvents/showDeleted/updatedMin options and listInstances is added, GIG-115 —
  * all optional, defaults unchanged, so existing callers behave exactly as before)
  * ─────────────────────────────────────────────────────────────────────────
@@ -59,7 +59,7 @@ window.PalGCal = (function () {
   const INIT_MAX_ATTEMPTS = 20; // ~6s at 300ms apart, then give up loudly
 
   // v5.0 (GCAL-AUTH-001) — opt-in explicit mode. Everything below is inert unless init({authMode:'explicit'}).
-  const LIB_VERSION = '5.0';
+  const LIB_VERSION = '5.1';
   let _authMode = 'quiet';            // 'quiet' = v4.1 behaviour (default) | 'explicit' = never authenticate unprompted
   let _onAuthRequired = function () {};
   let _expiryTimer = null;            // explicit mode: marks the token expired; it never renews
@@ -70,6 +70,12 @@ window.PalGCal = (function () {
   let _tcCfgKey = '';                 // clientId|hint the current token client was built with (init() is idempotent)
   let _initTimer = null;
   let _requiredNotified = false;      // onAuthRequired fires once per loss of a usable token
+  let _server = null;                 // v5.1: { url } — server mode (opt-in)
+  let _srvJwt = null;                 // v5.1: the signed-in user's Supabase token, for calling the server
+  let _srvFlight = null;              // v5.1: one renewal at a time
+  let _srvTimer = null;
+  let _codeClient = null;
+  let _bootAt = Date.now();
   let _boot = { storedPresent: false, storedValidSec: 0, storageError: '' };   // what storage held at load (diagnostics)
 
   // ── Init ──────────────────────────────────────────────────────────────
@@ -93,12 +99,13 @@ window.PalGCal = (function () {
     if (opts.onInitFailed) _onInitFailed = opts.onInitFailed;
 
     if (opts.loginHint) _loginHint = opts.loginHint;
+    if (opts.serverUrl && _authMode === 'explicit') _server = { url: opts.serverUrl };
     _restoreToken();
     if (!_visBound) {
       _visBound = true;
       try { document.addEventListener('visibilitychange', function () {
         if (document.visibilityState !== 'visible') return;
-        if (_authMode === 'explicit') { _checkExpiry(); return; }   // v5.0: report an expired token, never try to renew it
+        if (_authMode === 'explicit') { if (_server) { resume().then(function () { _checkExpiry(); }); } else { _checkExpiry(); } return; }   // v5.0: report an expired token, never try to renew it
         if (!_tokenClient) return;
         if (!_accessToken && !_hadToken()) return;     // never signed in on this device: nothing to renew
         if (!hasToken() || (_tokenExpiresAt - Date.now()) < EXPIRY_MARGIN_MS) _renewQuietly();
@@ -125,7 +132,7 @@ window.PalGCal = (function () {
       } else if (o) { _clearToken(); }                          // an expired token is never kept
     } catch (e) { _boot.storageError = String((e && e.name) || e); }
     // v5.0 (explicit): connected before on this device but nothing usable now — report it once, never try to fix it.
-    if (_authMode === 'explicit' && !_accessToken && _hadToken()) setTimeout(function () { _notifyRequired('expired'); }, 0);
+    if (_authMode === 'explicit' && !_server && !_accessToken && _hadToken()) setTimeout(function () { _notifyRequired('expired'); }, 0);   // v5.1: in server mode resume() decides
   }
 
   // v5.0 (explicit mode only) — expiry is REPORTED, never renewed.
@@ -217,6 +224,13 @@ window.PalGCal = (function () {
       };
       if (_loginHint) cfg.hint = _loginHint;
       _tokenClient = google.accounts.oauth2.initTokenClient(cfg);
+      if (_server) {
+        _codeClient = google.accounts.oauth2.initCodeClient({
+          client_id: _clientId, scope: SCOPE, ux_mode: 'popup',
+          callback: _onCode,
+          error_callback: function (err) { _signInDone(); _lastError = (err && err.type) || 'popup-error'; _onAuthError(_lastError); }
+        });
+      }
       _tcCfgKey = key; _initFailed = false;
       return;
     }
@@ -248,8 +262,44 @@ window.PalGCal = (function () {
     _onTokenRefreshed(_tokenExpiresAt);
   }
 
+  // ── v5.1 server mode ──────────────────────────────────────────────────
+  function setServerJwt(t) { _srvJwt = t || null; if (_server && _srvJwt && !hasToken() && (_hadToken() || _accessToken === null)) resume(); }
+  function _srvCall(body) {
+    const h = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _srvJwt };
+    try { if (window.PAL_CONFIG && window.PAL_CONFIG.SB_KEY) h.apikey = window.PAL_CONFIG.SB_KEY; } catch (e) {}
+    return fetch(_server.url, { method: 'POST', headers: h, body: JSON.stringify(body) }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, body: j || {} }; }); });
+  }
+  // Ask the server for a fresh token. Resolves true when a usable token is held afterwards.
+  function resume(force) {
+    if (!_server || !_srvJwt) return Promise.resolve(hasToken());
+    if (!force && hasToken() && (_tokenExpiresAt - Date.now()) > EXPIRY_MARGIN_MS) return Promise.resolve(true);
+    if (!_hadToken()) return Promise.resolve(false);            // never connected on this account: needs the one-off Connect tap
+    if (_srvFlight) return _srvFlight;
+    _srvFlight = _srvCall({ action: 'token' }).then(function (r) {
+      if (r.status === 200 && r.body.access_token) { _onTokenResponse({ access_token: r.body.access_token, expires_in: r.body.expires_in }); return true; }
+      if (r.status === 401 && r.body.error === 'reauth') { try { localStorage.removeItem(CONSENT_KEY); } catch (e) {} _lastError = 'reauth'; _expire('expired'); _notifyRequiredForce(); return false; }
+      _lastError = (r.body && (r.body.detail || r.body.error)) || ('server ' + r.status);   // temporary: keep what we have, try again next time
+      return false;
+    }, function (e) { _lastError = 'offline'; return false; }).then(function (ok) { _srvFlight = null; return ok; });
+    return _srvFlight;
+  }
+  function _notifyRequiredForce() { _requiredNotified = false; try { _onAuthRequired('reauth'); } catch (e) {} }
+  function _onCode(resp) {
+    if (!resp || resp.error || !resp.code) { _signInDone(); _lastError = (resp && resp.error) || 'no-code'; _onAuthError(_lastError); return; }
+    _srvCall({ action: 'exchange', code: resp.code }).then(function (r) {
+      _signInDone();
+      if (r.status === 200 && r.body.access_token) { _onTokenResponse({ access_token: r.body.access_token, expires_in: r.body.expires_in }); return; }
+      _lastError = r.body && r.body.error === 'no_refresh_token' ? 'no_refresh_token' : ((r.body && (r.body.detail || r.body.error)) || ('server ' + r.status));
+      _onAuthError(_lastError);
+    }, function () { _signInDone(); _lastError = 'offline'; _onAuthError('offline'); });
+  }
+
   function _scheduleAutoRefresh(expiresInSec) {
-    if (_authMode === 'explicit') { _scheduleExpiry(expiresInSec); return; }   // v5.0: mark expiry, do not renew
+    if (_authMode === 'explicit') {   // v5.0: mark expiry, do not renew from the browser
+      _scheduleExpiry(expiresInSec);
+      if (_server) { clearTimeout(_srvTimer); _srvTimer = setTimeout(function () { resume(true); }, Math.max((expiresInSec - 300) * 1000, 5000)); }   // v5.1: the server renews it
+      return;
+    }
     if (_autoRefreshTimer) clearTimeout(_autoRefreshTimer);
     const refreshInMs = Math.max((expiresInSec - 300) * 1000, 5000); // 5 min before expiry
     _autoRefreshTimer = setTimeout(function () {
@@ -265,6 +315,14 @@ window.PalGCal = (function () {
 
   function signIn() {
     if (!_tokenClient) { _lastError = 'not-initialised'; _onAuthError('not-initialised'); return; }
+    if (_authMode === 'explicit' && _server && _codeClient) {   // v5.1: one-off Connect through Google's code flow; the server keeps the long-lived login
+      if (_signInInFlight) return;
+      if (!_srvJwt) { _lastError = 'no-session'; _onAuthError('no-session'); return; }
+      _signInInFlight = true; _lastError = '';
+      clearTimeout(_signInTimer); _signInTimer = setTimeout(_signInDone, 90 * 1000);
+      try { _codeClient.requestCode(); } catch (e) { _signInDone(); _lastError = 'popup-error'; _onAuthError('popup-error'); }
+      return;
+    }
     if (_authMode === 'explicit') {
       // v5.0: the ONLY thing that starts authentication. Call it directly from a tap handler.
       if (_signInInFlight) return;                 // a double tap opens one window, not two
@@ -282,6 +340,7 @@ window.PalGCal = (function () {
   }
 
   function signOut() {
+    if (_server && _srvJwt) { try { _srvCall({ action: 'disconnect' }); } catch (e) {} }   // v5.1: forget the stored login on the server too
     if (_accessToken) {
       google.accounts.oauth2.revoke(_accessToken, function () {});
     }
@@ -313,8 +372,9 @@ window.PalGCal = (function () {
 
   // ── Low-level fetch wrapper ──────────────────────────────────────────
 
-  async function _apiFetch(path, method, body) {
-    if (!hasToken() && _hadToken()) { await _renewQuietly(); }   // v4: one quiet attempt before giving up
+  async function _apiFetch(path, method, body, _retried) {
+    if (!hasToken() && _server) { await resume(); }               // v5.1: server renewal
+    else if (!hasToken() && _hadToken()) { await _renewQuietly(); }   // v4: one quiet attempt before giving up
     if (!hasToken()) {
       throw _err('no-token', 'No valid access token. Call signIn() first.');
     }
@@ -327,6 +387,10 @@ window.PalGCal = (function () {
       body: body ? JSON.stringify(body) : undefined
     });
 
+    if (resp.status === 401 && _server && !_retried) {            // v5.1: ask the server for a new token once, then retry
+      _accessToken = null; _tokenExpiresAt = null; _clearToken();
+      if (await resume(true)) return _apiFetch(path, method, body, true);
+    }
     if (resp.status === 401) {
       // Token expired/revoked server-side ahead of our own clock's
       // expectation. Clear local state and let the caller prompt re-auth
@@ -367,6 +431,7 @@ window.PalGCal = (function () {
     let state;
     if (hasToken()) state = 'connected';
     else if (_initFailed) state = 'unavailable';
+    else if (_server && _hadToken() && (_srvFlight || (!_srvJwt && Date.now() - _bootAt < 8000) || _lastError === 'offline')) state = 'connecting';   // v5.1: renewing now
     else if (_hadToken()) state = 'expired';
     else state = 'disconnected';
     return { state: state, mode: _authMode, expiresAt: _tokenExpiresAt || null, lastError: _lastError, ready: !!_tokenClient, inFlight: _signInInFlight };
@@ -387,6 +452,7 @@ window.PalGCal = (function () {
     d.quietTapTrapArmed = _armed;
     d.userActivationApi = !!(typeof navigator !== 'undefined' && navigator.userActivation);
     d.lastError = _lastError || '';
+    d.serverMode = !!_server; d.serverJwt = !!_srvJwt;
     return d;
   }
 
@@ -565,6 +631,8 @@ window.PalGCal = (function () {
   return {
     init: init,
     signIn: signIn,
+    setServerJwt: setServerJwt,
+    resume: resume,
     signOut: signOut,
     hasToken: hasToken,
     getTokenExpiry: getTokenExpiry,
