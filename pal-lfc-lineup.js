@@ -1,4 +1,4 @@
-/* pal-lfc-lineup.js v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
+/* pal-lfc-lineup.js v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
    One shared reader for the Fantasy app and the Home football box, so the team is the same on both.
    Source: site.api.espn.com (unofficial, no key, browser reads allowed). Per match it gives the starting eleven, the whole bench (unused substitutes too),
    the formation and who came on. Before a match the team sheet appears about an hour before kick-off, so the team is the confirmed one as soon as ESPN has it.
@@ -35,14 +35,35 @@
   }
   function leagueOf(ev) { var l = ev.league; if (l && typeof l === 'object') return l.abbreviation || l.shortName || l.name || ''; var s = ev.seasonType && ev.seasonType.name; return s ? String(s).replace(/^\d{4}-\d{2}\s+/, '') : ''; }
 
+  // This match's goals (g), own goals (o), assists (a), yellow (y) and red (r) cards, saves (v). null when none.
+  function evOf(stats) {
+    var m = {}; (stats || []).forEach(function (x) { m[x.name] = Number(x.value) || 0; });
+    var e = { g: m.totalGoals || 0, o: m.ownGoals || 0, a: m.goalAssists || 0, y: m.yellowCards || 0, r: m.redCards || 0, v: m.saves || 0 }, any = false;
+    Object.keys(e).forEach(function (k) { if (e[k]) any = true; else delete e[k]; });
+    return any ? e : null;
+  }
+  // Icons for one player of the match shown: goals, own goals, assists, cards, saves (keepers), and who went off / came on.
+  function icons(p) {
+    if (!p) return '';
+    var e = p.ev || {}, o = '', rep = function (ch, n) { return n > 3 ? ch + '\u00D7' + n : new Array(n + 1).join(ch); };
+    if (e.g) o += rep('\u26BD', e.g);
+    if (e.o) o += '\u26BD\u00A0OG';
+    if (e.a) o += rep('\uD83C\uDD70\uFE0F', e.a);
+    if (e.y) o += '\uD83D\uDFE8';
+    if (e.r) o += '\uD83D\uDFE5';
+    if (e.v) o += '\uD83E\uDDE4' + e.v;
+    if (p.off) o += '\uD83D\uDD3B';
+    if (p.on) o += '\uD83D\uDD3C';
+    return o;
+  }
   function parseRoster(sum) {
     var r = ((sum && sum.rosters) || []).filter(function (x) { return x.team && String(x.team.id) === TEAM; })[0];
     if (!r || !Array.isArray(r.roster)) return null;
     var st = [], bn = [];
     r.roster.forEach(function (p) {
       var a = p.athlete || {}, name = a.displayName || a.fullName || a.shortName; if (!name) return;
-      var pos = (p.position && p.position.abbreviation) || '';
-      if (p.starter) st.push([name, pos, p.formationPlace || 0, p.subbedOut ? 1 : 0]); else bn.push([name, pos, p.subbedIn ? 1 : 0]);
+      var pos = (p.position && p.position.abbreviation) || '', ev = evOf(p.stats);
+      if (p.starter) st.push([name, pos, p.formationPlace || 0, p.subbedOut ? 1 : 0, ev]); else bn.push([name, pos, p.subbedIn ? 1 : 0, ev]);
     });
     if (st.length !== 11) return null;
     st.sort(function (a, b) { return a[2] - b[2]; });
@@ -110,8 +131,9 @@
     }
     function one(r, isBench) {
       var p = find(r[0]), t = posType(r[1]) || (p && p.t) || 3, parts = r[0].split(' ');
-      return p ? { id: p.id, n: p.n, t: p.t || t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], espn: r[0] }
-        : { id: null, n: parts.length > 1 ? parts.slice(1).join(' ').slice(0, 16) : r[0].slice(0, 16), t: t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], espn: r[0] };
+      var ev = (isBench ? r[3] : r[4]) || null;
+      return p ? { id: p.id, n: p.n, t: p.t || t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], ev: ev, espn: r[0] }
+        : { id: null, n: parts.length > 1 ? parts.slice(1).join(' ').slice(0, 16) : r[0].slice(0, 16), t: t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], ev: ev, espn: r[0] };
     }
     var starters = c.s.map(function (r) { return one(r, false); }), bench = c.b.map(function (r) { return one(r, true); });
     var rest = squad.filter(function (p) { return !used[p.id]; });
@@ -122,5 +144,5 @@
     return { starters: starters, bench: bench, rest: rest, form: c.form, state: c.st, confirmed: c.st === 'pre', line: line + ' \u00B7 ESPN', at: c.at, matched: starters.concat(bench).filter(function (x) { return x.id != null; }).length };
   }
 
-  window.PalLfcLineup = { get: load, refresh: refresh, resolve: resolve, onChange: function (f) { listeners.push(f); }, error: function () { return lastErr; }, norm: norm, posType: posType };
+  window.PalLfcLineup = { get: load, refresh: refresh, resolve: resolve, onChange: function (f) { listeners.push(f); }, error: function () { return lastErr; }, norm: norm, posType: posType, icons: icons };
 })();
