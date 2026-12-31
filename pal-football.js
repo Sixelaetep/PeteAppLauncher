@@ -1,4 +1,4 @@
-/* pal-football.js v1.00 (launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026)
+/* pal-football.js v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -22,7 +22,7 @@
     if (document.getElementById('fbStyle')) return;
     var s = document.createElement('style'); s.id = 'fbStyle';
     s.textContent = [
-      '.fb{grid-area:grid;container-type:inline-size;background:var(--surface);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}',
+      '.fb{cursor:pointer;grid-area:grid;container-type:inline-size;background:var(--surface);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}',
       '.fb-tabs{display:flex;gap:2px;padding:8px 10px;border-bottom:1px solid var(--sep);overflow-x:auto}',
       '.fb-tabs button{border:0;background:none;color:var(--ink2);font:500 13px var(--f);padding:7px 12px;border-radius:9px;white-space:nowrap;cursor:pointer}',
       '.fb-tabs button.on{background:color-mix(in srgb,#1F9D55 14%,transparent);color:#117a3f;font-weight:650}',
@@ -286,9 +286,16 @@
     var h = tabs + body();
     if (!force && h === S.html) return;
     var keep = el.querySelector('.fb-tabs'), sx = keep ? keep.scrollLeft : 0;
-    S.html = h; el.innerHTML = h; el.hidden = false;
+    S.html = h; el.innerHTML = h; el.hidden = false; wire(el);
     var kt = el.querySelector('.fb-tabs'); if (kt) kt.scrollLeft = sx;
     el.querySelectorAll('.fb-tabs button').forEach(function (b) { b.addEventListener('click', function () { S.tab = b.getAttribute('data-t'); try { localStorage.setItem('pal_fb_tab', S.tab); } catch (e) {} render(true); load(false); }); });
+  }
+  function wire(el) {   // v1.01: tapping the box (not the tabs) opens the FPL app
+    if (el._fbWired) return; el._fbWired = true;
+    el.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('.fb-tabs')) return;
+      try { if (typeof pxOpen === 'function') pxOpen('fantasy', { view: S.tab === 'lfc' || S.tab === 'lt' ? 'liverpool' : 'squad' }); } catch (x) {}
+    });
   }
   function liveNow() { var X = ffx(); return !!(X && X.fx && X.fx.some(function (f) { return f.started && !(f.finished || f.finished_provisional); })); }
   function load(force) {
@@ -302,5 +309,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.00' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.01' };
 })();
