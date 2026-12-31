@@ -1192,6 +1192,7 @@ Combined bundle of `pal-config.js` + `pal-sync.js` + `pal-utils.js`, concatenate
 
 ### privacy.html — PETECAL-27 prerequisite — privacy policy page (31 Dec 2026)
 - New static page `privacy.html` (https://sixelaetep.github.io/PeteAppLauncher/privacy.html), needed by Google to publish the Calendar sign-in as In production. No app, launcher or data change; no personal email on the public page. Not tested: Google accepting the URL.
+
 ### PeteCal v1.27, pal-gcal.js v5.1 — PETECAL-27 — Google reconnects by itself (Pete, 31 Dec 2026)
 - **Request:** PeteCal asked for a Reconnect tap roughly every hour; make it reconnect on opening the app or returning to it.
 - **Why it asked:** Google's browser-only sign-in gives a one-hour token and cannot renew without a window, which Safari blocks unless tapped (GCAL-AUTH-001, pal-gcal v5.0, made PeteCal wait for a tap). A browser cannot hold Google's long-lived refresh token safely.
