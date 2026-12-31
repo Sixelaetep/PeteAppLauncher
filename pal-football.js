@@ -1,4 +1,4 @@
-/* pal-football.js v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -41,7 +41,8 @@
       '.fb-inj h4{margin:0 0 4px;font:650 12px var(--f);color:var(--ink2)}.fb-inj .r{padding:5px 0;border-top:1px solid var(--sep)}.fb-inj .r b{font-weight:650;color:var(--ink)}',
       '.fb-tag{display:inline-block;margin-left:4px;border-radius:8px;padding:0 6px;font-size:10.5px;color:#fff;background:#E5483D}.fb-tag.doubt{background:#D9941A}',
       '.fb-inj small{display:block;color:var(--ink3);font-size:11.5px;line-height:1.35}',
-      '.fb-cap{display:flex;justify-content:space-between;font:600 12px var(--f);color:var(--ink2);margin:0 0 6px}',
+      '.fb-cap{display:flex;justify-content:space-between;font:600 12px var(--f);color:var(--ink2);margin:0 0 6px}.fb-cap>span:first-child{min-width:0;flex:1;padding-right:8px}',
+      '.fb-oth{display:flex;flex-wrap:wrap;gap:4px 10px;font:500 11px var(--f)}.fb-oth span{white-space:nowrap}.fb-oth b{font-weight:700}',
       '.fb-asof{font:500 10.5px var(--f);color:var(--ink3);margin:4px 0}.fb-asof.warn{color:var(--am)}',
       '.fb-pitch{--pitch:#2F7A4F;--pitch2:#35865A;position:relative;border-radius:14px;padding:12px 2px 8px;display:flex;flex-direction:column;gap:12px;background:repeating-linear-gradient(180deg,var(--pitch) 0,var(--pitch) 12.5%,var(--pitch2) 12.5%,var(--pitch2) 25%)}',
       '.fb-pitch.red{--pitch:#A3182D;--pitch2:#B01C33}',
@@ -224,30 +225,46 @@
   function tabLfc() {
     var l = lfcData();
     if (!l) return '<div class="fb-body" style="display:block"><div class="fb-note">No Liverpool team has reached Home yet. Open the FPL app and its Liverpool tab once, then come back.</div></div>';
+    // v1.03 (LFC-AUTO): the team is the latest line-up from ESPN (pal-lfc-lineup.js, confirmed team for the next match when out, else the latest match), matched to the squad the
+    // Fantasy app published; if ESPN has nothing yet the published team (ESPN or FPL based) is shown as it is. The source line is always shown at the top.
+    var allP = l.starters.concat(l.bench, l.rest || []), starters = l.starters, bench = l.bench, rest = l.rest || [], line = l.line || l.title || 'Liverpool', formation = '';
+    try {
+      var PL = window.PalLfcLineup, lu = PL ? PL.resolve(allP.map(function (p) { return { id: p.id, n: p.n, fn: p.fn || '', t: p.t }; })) : null;
+      if (lu && lu.starters.length === 11) {
+        var byId = {}; allP.forEach(function (p) { byId[p.id] = p; });
+        var cv = function (x, i) { var q = x.id != null && byId[x.id] ? Object.assign({}, byId[x.id]) : { id: 'e' + i + x.n, n: x.n, t: x.t, k: [] }; if (x.on) q.on = 1; return q; };
+        starters = lu.starters.map(cv); bench = lu.bench.map(function (x, i) { return cv(x, 100 + i); });
+        var inTeam = {}; starters.concat(bench).forEach(function (q) { inTeam[q.id] = 1; });
+        rest = allP.filter(function (p) { return !inTeam[p.id] && !(p.id < 0); });
+        line = (lu.confirmed ? '\u2705 ' : '') + lu.line; formation = lu.form || '';
+      }
+    } catch (e) {}
     var ov = null; try { ov = pxFeedRead('fantasy'); } catch (e) {}
     var live = (ov && ov.lfc && ov.lfc.p && Date.parse(ov.fetchedAt) > (Number(l.at) || 0)) ? ov : null;
     var pf = function (p) { return Object.assign({ b: l.kb, c: l.kc, tm: l.tm || 'LIV' }, p); };
     var flagged = function (p) { var a = avOf(p, live); return a || null; };
     var rows = { 1: [], 2: [], 3: [], 4: [] }, all = { 2: 0, 3: 0, 4: 0 };
-    l.starters.forEach(function (p) { if (all[p.t] != null) all[p.t]++; if (rows[p.t] && !flagged(p)) rows[p.t].push(p); });
-    var form = [2, 3, 4].map(function (t) { return all[t]; }).join('-');
+    starters.forEach(function (p) { if (all[p.t] != null) all[p.t]++; if (rows[p.t] && !flagged(p)) rows[p.t].push(p); });
+    var form = formation || [2, 3, 4].map(function (t) { return all[t]; }).join('-');
     var sub = function (p) {
       var f = live && live.lfc.p[p.id], k = f && Array.isArray(f.k) ? f.k : (Array.isArray(p.k) ? p.k : []);
       var g = k[1] || 0, as = k[2] || 0, cs = k[3] || 0, s2 = p.t === 1 ? 'CS ' + cs + ' Sv ' + (k[4] || 0) : p.t === 2 ? 'G' + g + ' A' + as + ' CS' + cs : 'G' + g + ' A' + as;
-      return '<span class="fb-m">' + esc(k[0] || 0) + ' pts</span><span class="fb-m">' + esc(s2) + '</span>';
+      return (p.on ? '<span class="fb-m" style="color:#9BE7B0">came on</span>' : '') + (k.length ? '<span class="fb-m">' + esc(k[0] || 0) + ' pts</span><span class="fb-m">' + esc(s2) + '</span>' : '');
     };
     var pl = function (p) { var q = pf(p); return plate(q, { av: flagged(p), sub: sub(p) }); };
-    var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(l.title || 'Liverpool') + '</span><span>' + esc(form) + '</span></div><div class="fb-pitch red">';
+    var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(line) + '</span><span>' + esc(form) + '</span></div><div class="fb-pitch red">';
     [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(pl).join('') + '</div>'; });
     main += '</div>';
-    var subs = l.bench.filter(function (p) { return !flagged(p); });
+    var subs = bench.filter(function (p) { return !flagged(p); });
     if (subs.length) main += '<div class="fb-pitch red" style="margin-top:8px;padding:8px 2px"><div class="fb-bl" style="text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.8)">Substitutes</div><div class="fb-row">' + subs.map(pl).join('') + '</div></div>';
     var t0 = new Date(live ? live.fetchedAt : Number(l.at) || 0);
     if (isFinite(t0.getTime()) && t0.getTime() > 0) main += '<div class="fb-asof">Stats and injury flags as of ' + (t0.toDateString() === new Date().toDateString() ? '' : t0.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ') + t0.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</div>';
     var inj;
     if (live && Array.isArray(live.lfc.inj)) inj = live.lfc.inj.map(function (x) { return { n: x.n, lv: x.lv, w: x.w, c: x.c, t: x.t }; }).sort(function (a, b) { return (a.lv === 'out' ? 0 : 1) - (b.lv === 'out' ? 0 : 1) || String(a.n).localeCompare(String(b.n)); });
-    else inj = injList(l.starters.concat(l.bench), live);
-    return withWrap(injPanel('Liverpool injured / doubtful', inj, 'No injuries or doubts reported for Liverpool.'), main);
+    else inj = injList(allP, live);
+    var oth = rest.filter(function (p) { return !flagged(p); }).sort(function (a, b) { return (a.t || 0) - (b.t || 0) || String(a.n).localeCompare(String(b.n)); });
+    var othHtml = oth.length ? '<div class="fb-inj"><h4>Other squad players \u00B7 ' + oth.length + '</h4><div class="fb-oth">' + oth.map(function (p) { return '<span><b>' + esc(p.n) + '</b> ' + (['', 'GK', 'DEF', 'MID', 'FWD'][p.t] || '') + '</span>'; }).join('') + '</div></div>' : '';
+    return withWrap(injPanel('Liverpool injured / doubtful', inj, 'No injuries or doubts reported for Liverpool.') + othHtml, main);
   }
 
   /* ---------- tab: LFC fixtures and table ---------- */
@@ -306,7 +323,10 @@
     });
   }
   function liveNow() { var X = ffx(); return !!(X && X.fx && X.fx.some(function (f) { return f.started && !(f.finished || f.finished_provisional); })); }
+  function lineup() { try { if (window.PalLfcLineup && (S.tab === 'lfc')) window.PalLfcLineup.refresh(false); } catch (e) {} }
+  try { if (window.PalLfcLineup) window.PalLfcLineup.onChange(function () { if (S.tab === 'lfc') render(true); }); } catch (e) {}
   function load(force) {
+    lineup();
     var X = ffx(); if (!X || typeof ffxLoad !== 'function' || document.hidden) return;
     var age = Date.now() - (X.at || 0), need = !X.fx || force || age > (liveNow() ? 55000 : 15 * 60000);
     if (!need) return;
@@ -317,5 +337,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.02' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.03' };
 })();
