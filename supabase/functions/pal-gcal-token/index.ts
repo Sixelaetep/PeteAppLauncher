@@ -59,6 +59,7 @@ Deno.serve(async (req) => {
     if (g.status !== 200 || !g.body.access_token) return json({ error: 'google_refused', detail: String(g.body.error || g.status) }, 400);
     const refresh = String(g.body.refresh_token || '');
     if (!refresh) {
+      if (await getRow(uid)) return out(g.body);   // a login is already stored (second device): keep it, just use this token
       // Google only issues a refresh token on a fresh consent. Revoke this grant so the next tap shows the consent screen once.
       await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: String(g.body.access_token) }) });
       return json({ error: 'no_refresh_token', retry: true }, 409);
