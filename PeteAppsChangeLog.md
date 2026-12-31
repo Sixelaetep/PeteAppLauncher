@@ -1190,6 +1190,9 @@ Programme documents: `SuiteArchitecture.md` (agreed architecture, ownership, con
 
 Combined bundle of `pal-config.js` + `pal-sync.js` + `pal-utils.js`, concatenated in that load-order-critical order (config sets `window.PAL_CONFIG` before sync and utils reference it). Each section is byte-identical to its original standalone file. Loaded as `<script src="pal-shared.js?v=X.X">`. Rows handled by the sync section are shaped `{ user_id, record_key, data, updated_at }`; the library never touches an app's own localStorage or data model.
 
+### privacy.html — PETECAL-27 prerequisite — privacy policy page (31 Dec 2026)
+- New static page `privacy.html` (https://sixelaetep.github.io/PeteAppLauncher/privacy.html), needed by Google to publish the Calendar sign-in as In production. No app, launcher or data change; no personal email on the public page. Not tested: Google accepting the URL.
+
 ### Launcher v12.145 — LEX-1 — Lex's own layout and weather place (Pete, 29 Dec 2026)
 - **Request:** Lex gets Customize layout; Pete and Lex each set their own layout and weather places. Habits, Gratitude and Cheer me up stay Pete-only (Pete's call).
 - **Launcher:** Customize layout (including the apps-in-a-menu bar choice and Weather location with the second place and ⇄ switch) is now available to Lex. `layoutAppAllowed()` limits her list, cards and top-bar icons to Food, Gym, Read, FPL, Media and PeteCal (Money, Work, Claims, Horizon never shown). Her default matches her Home before. Her layout is her own `pal_layout` row (already per user by RLS; no schema change).
