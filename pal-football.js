@@ -1,4 +1,4 @@
-/* pal-football.js v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -320,7 +320,7 @@
     if (el._fbWired) return; el._fbWired = true;
     el.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('.fb-tabs')) return;
-      try { if (typeof pxOpen === 'function') pxOpen('fantasy', { view: S.tab === 'lfc' || S.tab === 'lt' ? 'liverpool' : 'squad' }); } catch (x) {}
+      try { if (typeof pxOpen === 'function') pxOpen('fantasy', { view: S.tab === 'lfc' || S.tab === 'lt' ? 'liverpool' : 'squad', id: S.tab === 'lt' ? 'matches' : (S.tab === 'lfc' ? 'overview' : undefined) }); } catch (x) {}
     });
   }
   function liveNow() { var X = ffx(); return !!(X && X.fx && X.fx.some(function (f) { return f.started && !(f.finished || f.finished_provisional); })); }
@@ -338,5 +338,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.05' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.06' };
 })();
