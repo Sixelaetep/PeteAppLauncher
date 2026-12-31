@@ -1,0 +1,306 @@
+/* pal-football.js v1.00 (launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026)
+   The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
+   Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
+   pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
+   (localStorage pal_fb_tab). Needs the launcher globals above; draws nothing if they are missing. Live scores, goals and cards come from the fixtures read
+   (every minute while a match is on); points come from the Fantasy app's last write. */
+(function () {
+  'use strict';
+  var TABS = [['fpl', 'FPL'], ['fx', 'FPL fixtures'], ['lfc', 'LFC'], ['lt', 'LFC fixtures & table']];
+  var S = { tab: 'fpl', html: '', busy: false, timer: null, el: null };
+  try { var t0 = localStorage.getItem('pal_fb_tab'); if (t0 && TABS.some(function (x) { return x[0] === t0; })) S.tab = t0; } catch (e) {}
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function hex(v, f) { return /^#[0-9a-f]{6}$/i.test(v || '') ? v : f; }
+  function lum(c) { var m = /^#(..)(..)(..)$/.exec(c), f = function (v) { v = parseInt(v, 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(m[1]) + 0.7152 * f(m[2]) + 0.0722 * f(m[3]) > 0.4 ? '#111111' : '#FFFFFF'; }
+  function num(n) { return Number(n).toLocaleString('en-GB'); }
+  function ffx() { return (typeof FFX !== 'undefined') ? FFX : null; }
+  function ext() { try { return typeof pxFfExt === 'function' ? pxFfExt() : null; } catch (e) { return null; } }
+
+  /* ---------- styles ---------- */
+  function css() {
+    if (document.getElementById('fbStyle')) return;
+    var s = document.createElement('style'); s.id = 'fbStyle';
+    s.textContent = [
+      '.fb{grid-area:grid;container-type:inline-size;background:var(--surface);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}',
+      '.fb-tabs{display:flex;gap:2px;padding:8px 10px;border-bottom:1px solid var(--sep);overflow-x:auto}',
+      '.fb-tabs button{border:0;background:none;color:var(--ink2);font:500 13px var(--f);padding:7px 12px;border-radius:9px;white-space:nowrap;cursor:pointer}',
+      '.fb-tabs button.on{background:color-mix(in srgb,#1F9D55 14%,transparent);color:#117a3f;font-weight:650}',
+      '.fb-tabs button.lfc.on{background:color-mix(in srgb,#C8102E 13%,transparent);color:#C8102E}',
+      '.fb-body{display:flex;flex-direction:column-reverse;gap:12px;padding:12px}',
+      '@container (min-width:640px){.fb-body{display:grid;grid-template-columns:220px minmax(0,1fr);align-items:start}}',
+      '.fb-two{flex-direction:column}@container (min-width:640px){.fb-two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}','.fb-side{font-size:12px;min-width:0}.fb-main{min-width:0}',
+      '.fb-sum{background:var(--surface2,transparent);border:1px solid var(--sep);border-radius:12px;padding:9px 11px;margin-bottom:10px}',
+      '.fb-sum b{font:650 18px/1.2 var(--f);color:var(--ink)}.fb-sum small{display:block;color:var(--ink3);font-size:11.5px}.fb-sum .lg{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid var(--sep);margin-top:4px;font-size:12.5px}',
+      '.fb-sum .up{color:var(--ok)}.fb-sum .dn{color:var(--bad)}',
+      '.fb-inj h4{margin:0 0 4px;font:650 12px var(--f);color:var(--ink2)}.fb-inj .r{padding:5px 0;border-top:1px solid var(--sep)}.fb-inj .r b{font-weight:650;color:var(--ink)}',
+      '.fb-tag{display:inline-block;margin-left:4px;border-radius:8px;padding:0 6px;font-size:10.5px;color:#fff;background:#E5483D}.fb-tag.doubt{background:#D9941A}',
+      '.fb-inj small{display:block;color:var(--ink3);font-size:11.5px;line-height:1.35}',
+      '.fb-cap{display:flex;justify-content:space-between;font:600 12px var(--f);color:var(--ink2);margin:0 0 6px}',
+      '.fb-asof{font:500 10.5px var(--f);color:var(--ink3);margin:4px 0}.fb-asof.warn{color:var(--am)}',
+      '.fb-pitch{--pitch:#2F7A4F;--pitch2:#35865A;position:relative;border-radius:14px;padding:12px 2px 8px;display:flex;flex-direction:column;gap:12px;background:repeating-linear-gradient(180deg,var(--pitch) 0,var(--pitch) 12.5%,var(--pitch2) 12.5%,var(--pitch2) 25%)}',
+      '.fb-pitch.red{--pitch:#A3182D;--pitch2:#B01C33}',
+      '.fb-row{display:flex;justify-content:space-around;align-items:flex-start;position:relative}',
+      '.fb-p{flex:1 1 0;min-width:0;max-width:92px;display:flex;flex-direction:column;align-items:center;text-align:center;color:#fff}',
+      '.fb-sw{position:relative;line-height:0}.fb-sh{width:34px;height:31px;display:block}.fb-sh .b{stroke:rgba(0,0,0,.3);stroke-width:1.2}.fb-sh .c{fill:none;stroke-width:1.6}.fb-sh text{font:800 11px var(--f);text-anchor:middle}',
+      '.fb-pt{position:absolute;top:-5px;right:-10px;min-width:18px;padding:0 4px;border-radius:9px;background:#fff;color:#111;font:700 11px/16px var(--f);text-align:center;border:1px solid rgba(0,0,0,.25);line-height:16px}.fb-pt.neg{color:#c0261b}',
+      '.fb-cb{position:absolute;top:-5px;left:-9px;width:16px;height:16px;border-radius:50%;background:#111;color:#fff;font:700 9px/16px var(--f);text-align:center}',
+      '.fb-fl{position:absolute;left:-8px;bottom:-2px;width:15px;height:15px;border-radius:50%;color:#fff;font:700 11px/15px var(--f);text-align:center;background:#E5483D}.fb-fl.doubt{background:#D9941A}',
+      '.fb-n{margin-top:3px;max-width:100%;padding:0 3px;border-radius:5px;background:rgba(0,0,0,.35);font:600 11px/15px var(--f);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fb-a{margin-top:2px;padding:0 5px;border-radius:7px;font:600 9.5px/14px var(--f);background:rgba(255,106,94,.3);color:#fff}.fb-a.doubt{background:rgba(255,190,70,.35)}',
+      '.fb-m{margin-top:2px;max-width:100%;padding:0 4px;border-radius:5px;background:rgba(0,0,0,.28);font:600 9.5px/14px var(--f);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fb-m.live{background:rgba(255,106,94,.35);color:#FFE27A}.fb-m.good{color:#A8F5C4}.fb-m.bad{color:#FFC1BA}',
+      '.fb-ev{display:block;min-height:13px;font-size:11px;line-height:13px}',
+      '.fb-o{display:flex;gap:2px;justify-content:center;margin-top:2px}.fb-o i{font:700 9px/12px var(--f);font-style:normal;border-radius:4px;padding:0 3px;color:#fff;background:#999}',
+      '.fb-o i.d1{background:#37C97E}.fb-o i.d2{background:#5BAE5B}.fb-o i.d3{background:#9AA0A6}.fb-o i.d4{background:#E08A3C}.fb-o i.d5{background:#D8453B}',
+      '.fb-bench{margin-top:10px;background:rgba(0,0,0,.22);border-radius:10px;padding:8px 2px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}.fb-bench.s3{grid-template-columns:repeat(3,minmax(0,1fr))}',
+      '.fb-bench .fb-p{max-width:none}.fb-bl{grid-column:1/-1;text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.75);margin-bottom:2px}',
+      '.fb-note{font:400 12px/1.45 var(--f);color:var(--ink3);padding:6px 2px}',
+      '.fb-legend{font-size:10.5px;color:var(--ink3);margin-top:6px;line-height:1.5}',
+      '.fb-fxd{font:700 11px var(--f);letter-spacing:.03em;text-transform:uppercase;color:var(--ink2);margin:10px 0 4px}',
+      '.fb-fx{display:grid;grid-template-columns:minmax(0,1fr) 64px minmax(0,1fr) 38px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--sep);font-size:13px}',
+      '.fb-fxd+.fb-fx{border-top:0}.fb-fx .h{text-align:right;font-weight:600}.fb-fx .a{font-weight:600}.fb-fx .s{text-align:center;font-weight:700}.fb-fx .k{text-align:center;color:var(--ink2);font-weight:500}.fb-fx .st{text-align:right;font-size:11px;color:var(--ink3)}',
+      '.fb-fx.live .s,.fb-fx.live .st{color:#E5483A;font-weight:700}.fb-fx.lfc .h,.fb-fx.lfc .a{color:#C8102E}',
+      '.fb-fx .pl{grid-column:1/-1;text-align:center;font-size:11px;line-height:1.5;color:var(--ink2)}.fb-fx .pl i{color:var(--ink3)}',
+      '.fb-lt{width:100%;border-collapse:collapse;font-size:12.5px}.fb-lt th,.fb-lt td{padding:4px 5px;text-align:center;border-bottom:1px solid var(--sep)}.fb-lt th{color:var(--ink3);font-weight:600;font-size:11px}',
+      '.fb-lt td:nth-child(2),.fb-lt th:nth-child(2){text-align:left}.fb-lt tr.me{background:color-mix(in srgb,#C8102E 11%,transparent);font-weight:700}',
+      '@media (max-width:599px){.fb-p{max-width:60px}.fb-sh{width:28px;height:26px}.fb-n{font-size:10px}.fb-m{font-size:9px}.fb-fx{grid-template-columns:minmax(0,1fr) 52px minmax(0,1fr) 30px;gap:5px}}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
+  /* ---------- live overlay from the fixtures read ---------- */
+  var FXMAP = null, FXAT = 0;
+  function fxById(id) {
+    var X = ffx(); if (!X || !X.fx) return null;
+    if (!FXMAP || FXAT !== X.at) { FXMAP = {}; X.fx.forEach(function (f) { FXMAP[f.id] = f; }); FXAT = X.at; }
+    return FXMAP[id] || null;
+  }
+  function fxState(f) { return (f.finished || f.finished_provisional) ? 2 : (f.started ? 1 : 0); }
+  function matchOf(p) {   // the player's club match: the fixtures read first, else what the app wrote
+    var m = p.m; if (!m || m.f == null) return null;
+    var f = fxById(m.f);
+    if (f) { var st = fxState(f); return { n: m.n, h: m.h, s: m.h ? f.team_h_score : f.team_a_score, o: m.h ? f.team_a_score : f.team_h_score, st: st, mn: f.minutes || 0, k: f.kickoff_time || m.k }; }
+    return m;
+  }
+  function evOf(p) {   // goals, assists, yellow, red for this player in his match
+    var m = p.m, f = m && m.f != null ? fxById(m.f) : null, g = Number(p.gl) || 0, a = 0, y = p.cd && p.cd[0] || 0, r = p.cd && p.cd[1] || 0;
+    if (f && Array.isArray(f.stats)) {
+      g = a = y = r = 0;
+      f.stats.forEach(function (st) {
+        var arr = (st.h || []).concat(st.a || []), k = st.identifier;
+        arr.forEach(function (x) { if (x && x.element === p.id && x.value) { if (k === 'goals_scored') g += x.value; else if (k === 'assists') a += x.value; else if (k === 'yellow_cards') y += x.value; else if (k === 'red_cards') r += x.value; } });
+      });
+    }
+    return { g: g, a: a, y: y, r: r };
+  }
+  function evHtml(ev) {
+    var t = '';
+    if (ev.g) t += ev.g <= 4 ? '\u26BD'.repeat(ev.g) : '\u26BD' + ev.g;
+    if (ev.a) t += (t ? ' ' : '') + 'A' + (ev.a > 1 ? ev.a : '');
+    if (ev.y) t += (t ? ' ' : '') + '\uD83D\uDFE8' + (ev.y > 1 ? ev.y : '');
+    if (ev.r) t += (t ? ' ' : '') + '\uD83D\uDFE5';
+    return '<span class="fb-ev">' + t + '</span>';
+  }
+  function chipHtml(p, keep) {
+    var m = matchOf(p); if (!m || !m.st || m.s == null || m.o == null) return '';
+    if (m.st === 2 && !keep) { var k = Date.parse(m.k); if (!(isFinite(k) && Date.now() < k + 6 * 3600000)) return ''; }
+    var live = m.st === 1, sent = '';
+    if (p.t === 1 || p.t === 2) sent = m.o === 0 ? ' good' : (m.o >= 2 ? ' bad' : ''); else sent = m.s >= 2 ? ' good' : (m.s === 0 && !live ? ' bad' : '');
+    var lp = 'FT ';
+    if (live) { var mn = Number(m.mn) || 0, kk = Date.parse(m.k); lp = (mn === 45 && isFinite(kk) && Date.now() - kk >= 52 * 60000) ? 'HT ' : '\u25CF ' + (mn > 0 ? mn + "' " : ''); }
+    return '<span class="fb-m' + (live ? ' live' : '') + sent + '">' + lp + m.s + '-' + m.o + ' ' + esc(String(m.n || '')) + '</span>';
+  }
+  function avOf(p, ov) { var a = (ov && ov.lfc && ov.lfc.p && ov.lfc.p[p.id] ? ov.lfc.p[p.id].a : p.a); return a && (a.lv === 'out' || a.lv === 'doubt') ? a : null; }
+  function avWord(a) { var w = String(a.w == null ? (a.lv === 'out' ? 'Out' : 'Doubt') : a.w).slice(0, 12); return w + (a.c != null && a.lv === 'doubt' && w.indexOf('%') < 0 ? ' ' + a.c + '%' : ''); }
+  var SHIRT = 'M14 3 3 9l4 10 5-2v24h24V17l5 2 4-10L34 3c-1 5-5 7-10 7S15 8 14 3z';
+  function plate(p, o) {
+    o = o || {}; var a = o.av !== undefined ? o.av : avOf(p), b = hex(p.b, '#888888');
+    var started = (function () { var m = matchOf(p); return !!(m && m.st > 0); })();
+    return '<span class="fb-p" title="' + esc(p.n + (p.tm ? ' (' + p.tm + ')' : '') + (a ? ' - ' + avWord(a) + (a.t ? ' - ' + a.t : '') : '')) + '"><span class="fb-sw">' +
+      '<svg class="fb-sh" viewBox="0 0 48 44" aria-hidden="true"><path class="b" d="' + SHIRT + '" fill="' + b + '"/><path class="c" d="M19 3c1 4 3 6 5 6s4-2 5-6" stroke="' + hex(p.c, '#ffffff') + '"/>' +
+      (p.tm ? '<text x="24" y="29" fill="' + lum(b) + '">' + esc(String(p.tm).slice(0, 3).toUpperCase()) + '</text>' : '') + '</svg>' +
+      (o.pts != null && isFinite(o.pts) ? '<i class="fb-pt' + (o.pts < 0 ? ' neg' : '') + '">' + esc(o.pts) + '</i>' : '') +
+      (p.cap ? '<i class="fb-cb">' + (p.cap === 1 ? 'C' : 'V') + '</i>' : '') + (a ? '<i class="fb-fl ' + a.lv + '">' + (a.lv === 'out' ? '+' : '!') + '</i>' : '') + '</span>' +
+      '<span class="fb-n">' + esc(p.n) + '</span>' + (a ? '<span class="fb-a ' + a.lv + '">' + esc(avWord(a)) + '</span>' : '') +
+      (o.live ? chipHtml(p, o.cur) + (started ? evHtml(evOf(p)) : '') : (o.sub || '')) +
+      (o.live && !started && Array.isArray(p.o) && p.o.length ? '<span class="fb-o">' + p.o.slice(0, 2).map(function (f) { return '<i class="d' + (f.d >= 1 && f.d <= 5 ? f.d : 3) + '">' + esc(f.n) + ' (' + (f.h ? 'H' : 'A') + ')</i>'; }).join('') + '</span>' : '') + '</span>';
+  }
+  function injPanel(title, list, none) {
+    var h = '<div class="fb-inj"><h4>' + esc(title) + (list.length ? ' \u00B7 ' + list.length : '') + '</h4>';
+    h += list.length ? list.map(function (x) { return '<div class="r"><b>' + esc(x.n) + '</b><span class="fb-tag ' + (x.lv === 'out' ? '' : 'doubt') + '">' + esc(avWord(x)) + '</span>' + (x.t ? '<small>' + esc(x.t) + '</small>' : '') + '</div>'; }).join('') : '<div class="fb-note">' + esc(none) + '</div>';
+    return h + '</div>';
+  }
+  function injList(players, ov) {
+    return players.map(function (p) { var a = avOf(p, ov); return a ? { n: p.n, lv: a.lv, w: a.w, c: a.c, t: a.t } : null; }).filter(Boolean)
+      .sort(function (x, y) { return (x.lv === 'out' ? 0 : 1) - (y.lv === 'out' ? 0 : 1) || String(x.n).localeCompare(String(y.n)); });
+  }
+  function asOf() {
+    var X = ffx(); if (!X || !X.at) return '';
+    var t = new Date(X.at), w = t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return '<div class="fb-asof' + (X.stale || X.err ? ' warn' : '') + '">' + (X.err ? '\u26A0 Could not refresh (' + esc(X.err) + '). ' : X.stale ? '\u26A0 FPL not responding. ' : '') + 'Scores read ' + w + '</div>';
+  }
+  function withWrap(side, main) { return '<div class="fb-body"><div class="fb-side">' + side + '</div><div class="fb-main">' + main + '</div></div>'; }
+
+  /* ---------- tab: FPL ---------- */
+  function tabFpl() {
+    var x = ext(), sel = (typeof pxFfCardSquad === 'function') ? pxFfCardSquad() : null;
+    if (!sel) return '<div class="fb-body"><div class="fb-note">No FPL squad has reached Home yet. Open the FPL app on this device, lock in or load your squad, then come back.</div></div>';
+    var d = sel.d, cur = sel.cur, rows = { 1: [], 2: [], 3: [], 4: [] };
+    d.starters.forEach(function (p) { if (rows[p.t]) rows[p.t].push(p); });
+    var form = [2, 3, 4].map(function (t) { return rows[t].length; }).join('-');
+    var main = '<div class="fb-cap"><span>' + (cur ? '\u26BD GW' + esc(d.gw) + (d.fin === 1 ? ' \u00B7 final' : ' \u00B7 this week') : '\uD83D\uDD12 Locked in \u00B7 GW' + esc(d.gw)) + '</span><span>' + esc(form) + '</span></div>' + asOf() + '<div class="fb-pitch">';
+    [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); }).join('') + '</div>'; });
+    main += '</div><div class="fb-pitch" style="margin-top:8px;padding:8px 2px"><div class="fb-bl" style="text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.8)">Bench</div><div class="fb-row">' + d.bench.map(function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); }).join('') + '</div></div>';
+    main += '<div class="fb-legend">\u26BD goal \u00B7 A assist \u00B7 \uD83D\uDFE8 yellow \u00B7 \uD83D\uDFE5 red \u00B7 red + out \u00B7 amber ! doubtful \u00B7 C captain, V vice \u00B7 red score = match on now</div>';
+    // left: points and leagues, then injured
+    var side = '';
+    if (x && (x.points != null || x.total != null || (x.lg && x.lg.length))) {
+      side += '<div class="fb-sum">' + (x.points != null ? '<b>' + esc(x.points) + ' pts</b><small>GW' + esc(x.gwId != null ? x.gwId : d.gw) + (x.total != null ? ' \u00B7 total ' + num(x.total) : '') + (x.rank ? ' \u00B7 overall #' + num(x.rank) : '') + '</small>' : '');
+      (x.lg || []).forEach(function (l) {
+        var mv = l.l && l.r && l.l !== l.r ? (l.r < l.l ? ' <span class="up">\u25B2' + (l.l - l.r) + '</span>' : ' <span class="dn">\u25BC' + (l.r - l.l) + '</span>') : '';
+        side += '<div class="lg"><span>' + esc(l.n) + '</span><b>#' + num(l.r) + mv + '</b></div>';
+      });
+      side += '</div>';
+    } else if (x && x.points != null) side += '<div class="fb-sum"><b>' + esc(x.points) + ' pts</b><small>GW' + esc(x.gwId) + '</small></div>';
+    side += injPanel('Injured / doubtful', injList(d.starters.concat(d.bench)), 'No injuries or doubts in your squad.');
+    return withWrap(side, main);
+  }
+
+  /* ---------- tab: FPL fixtures ---------- */
+  function curGw() {
+    var X = ffx(); if (!X || !X.fx) return null;
+    var by = {}; X.fx.forEach(function (f) { if (f.event != null) (by[f.event] = by[f.event] || []).push(f); });
+    var gws = Object.keys(by).map(Number).sort(function (a, b) { return a - b; });
+    var open = gws.filter(function (g) { return by[g].some(function (f) { return !(f.finished || f.finished_provisional); }); });
+    var g = open.length ? open[0] : gws[gws.length - 1];
+    return g == null ? null : { gw: g, list: by[g].slice().sort(function (a, b) { return String(a.kickoff_time || '').localeCompare(String(b.kickoff_time || '')) || a.id - b.id; }) };
+  }
+  function evIcons(p, f) {   // this player's goals and cards in this fixture, from f.stats
+    var g = 0, a = 0, y = 0, r = 0;
+    (f.stats || []).forEach(function (st) { (st.h || []).concat(st.a || []).forEach(function (x) { if (x && x.element === p.id && x.value) { var k = st.identifier; if (k === 'goals_scored') g += x.value; else if (k === 'assists') a += x.value; else if (k === 'yellow_cards') y += x.value; else if (k === 'red_cards') r += x.value; } }); });
+    return (g ? ' ' + (g <= 4 ? '\u26BD'.repeat(g) : '\u26BD' + g) : '') + (a ? ' A' + (a > 1 ? a : '') : '') + (y ? ' \uD83D\uDFE8' : '') + (r ? ' \uD83D\uDFE5' : '');
+  }
+  function tabFx() {
+    var X = ffx(), cur = curGw();
+    if (!cur || !X.teams) return '<div class="fb-body"><div class="fb-note">' + (X && X.err ? 'Fixtures could not be read: ' + esc(X.err) : 'Reading the fixtures\u2026') + '</div></div>';
+    var x = ext(), sq = null, assumed = false;
+    if (x) {
+      var ok = function (d) { return !!(d && Array.isArray(d.starters) && d.starters.length === 11 && Array.isArray(d.bench) && d.bench.length === 4); };
+      sq = [x.current, x.locked].filter(function (d) { return ok(d) && Number(d.gw) === Number(cur.gw); })[0] || null;
+      if (!sq && ok(x.current)) { sq = x.current; assumed = true; }   // next week not locked in yet: your current squad is the best guess
+    }
+    var nm = function (id) { return esc(X.teams[id] || '?'); }, done = cur.list.filter(function (f) { return f.finished || f.finished_provisional; }).length, day = '';
+    var h = '<div class="fb-body" style="display:block"><div class="fb-cap"><span>\u26BD GW' + esc(cur.gw) + ' fixtures' + (assumed ? ' \u00B7 your current squad' : '') + '</span><span>' + done + ' of ' + cur.list.length + ' finished</span></div>' + asOf();
+    cur.list.forEach(function (f) {
+      var k = f.kickoff_time ? new Date(f.kickoff_time) : null, ok2 = k && isFinite(k.getTime());
+      var dl = ok2 ? k.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : 'Date to be set';
+      if (dl !== day) { day = dl; h += '<div class="fb-fxd">' + esc(dl) + '</div>'; }
+      var fin = !!(f.finished || f.finished_provisional), lv = !!(f.started && !fin);
+      var mid = (fin || lv) ? '<b class="s">' + esc(f.team_h_score == null ? 0 : f.team_h_score) + ' \u2013 ' + esc(f.team_a_score == null ? 0 : f.team_a_score) + '</b>' : '<span class="s k">' + (ok2 ? esc(k.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })) : 'TBC') + '</span>';
+      var st = fin ? 'FT' : lv ? (f.minutes ? esc(f.minutes) + '\u2019' : 'Live') : '';
+      var liv = X.teams[f.team_h] === 'LIV' || X.teams[f.team_a] === 'LIV', pl = '';
+      if (sq) {
+        var inFx = function (p) { return p && (p.tm === X.teams[f.team_h] || p.tm === X.teams[f.team_a]); };
+        var one = function (p, it) { var t = esc(p.n) + (p.cap === 1 ? ' (C)' : '') + esc(evIcons(p, f)); return it ? '<i>' + t + '</i>' : t; };
+        var all = sq.starters.filter(inFx).sort(function (a, b) { return (a.t || 0) - (b.t || 0); }).map(function (p) { return one(p, false); }).concat(sq.bench.filter(inFx).map(function (p) { return one(p, true); }));
+        if (all.length) pl = '<span class="pl">' + all.join(', ') + '</span>';
+      }
+      h += '<div class="fb-fx' + (lv ? ' live' : '') + (liv ? ' lfc' : '') + '"><span class="h">' + nm(f.team_h) + '</span>' + mid + '<span class="a">' + nm(f.team_a) + '</span><span class="st">' + st + '</span>' + pl + '</div>';
+    });
+    return h + '<div class="fb-legend">Your players are listed under each match, bench in italics. Goals, assists and cards show once a match has started.</div></div>';
+  }
+
+  /* ---------- tab: LFC ---------- */
+  function lfcData() { var x = ext(), l = x && x.lfc; return (l && Array.isArray(l.starters) && l.starters.length && Array.isArray(l.bench)) ? l : null; }
+  function tabLfc() {
+    var l = lfcData();
+    if (!l) return '<div class="fb-body"><div class="fb-note">No Liverpool team has reached Home yet. Open the FPL app and its Liverpool tab once, then come back.</div></div>';
+    var ov = null; try { ov = pxFeedRead('fantasy'); } catch (e) {}
+    var live = (ov && ov.lfc && ov.lfc.p && Date.parse(ov.fetchedAt) > (Number(l.at) || 0)) ? ov : null;
+    var pf = function (p) { return Object.assign({ b: l.kb, c: l.kc, tm: l.tm || 'LIV' }, p); };
+    var flagged = function (p) { var a = avOf(p, live); return a || null; };
+    var rows = { 1: [], 2: [], 3: [], 4: [] }, all = { 2: 0, 3: 0, 4: 0 };
+    l.starters.forEach(function (p) { if (all[p.t] != null) all[p.t]++; if (rows[p.t] && !flagged(p)) rows[p.t].push(p); });
+    var form = [2, 3, 4].map(function (t) { return all[t]; }).join('-');
+    var sub = function (p) {
+      var f = live && live.lfc.p[p.id], k = f && Array.isArray(f.k) ? f.k : (Array.isArray(p.k) ? p.k : []);
+      var g = k[1] || 0, as = k[2] || 0, cs = k[3] || 0, s2 = p.t === 1 ? 'CS ' + cs + ' Sv ' + (k[4] || 0) : p.t === 2 ? 'G' + g + ' A' + as + ' CS' + cs : 'G' + g + ' A' + as;
+      return '<span class="fb-m">' + esc(k[0] || 0) + ' pts</span><span class="fb-m">' + esc(s2) + '</span>';
+    };
+    var pl = function (p) { var q = pf(p); return plate(q, { av: flagged(p), sub: sub(p) }); };
+    var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(l.title || 'Liverpool') + '</span><span>' + esc(form) + '</span></div><div class="fb-pitch red">';
+    [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(pl).join('') + '</div>'; });
+    main += '</div>';
+    var subs = l.bench.filter(function (p) { return !flagged(p); });
+    if (subs.length) main += '<div class="fb-pitch red" style="margin-top:8px;padding:8px 2px"><div class="fb-bl" style="text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.8)">Substitutes</div><div class="fb-row">' + subs.map(pl).join('') + '</div></div>';
+    var t0 = new Date(live ? live.fetchedAt : Number(l.at) || 0);
+    if (isFinite(t0.getTime()) && t0.getTime() > 0) main += '<div class="fb-asof">Stats and injury flags as of ' + (t0.toDateString() === new Date().toDateString() ? '' : t0.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ') + t0.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</div>';
+    var inj;
+    if (live && Array.isArray(live.lfc.inj)) inj = live.lfc.inj.map(function (x) { return { n: x.n, lv: x.lv, w: x.w, c: x.c, t: x.t }; }).sort(function (a, b) { return (a.lv === 'out' ? 0 : 1) - (b.lv === 'out' ? 0 : 1) || String(a.n).localeCompare(String(b.n)); });
+    else inj = injList(l.starters.concat(l.bench), live);
+    return withWrap(injPanel('Liverpool injured / doubtful', inj, 'No injuries or doubts reported for Liverpool.'), main);
+  }
+
+  /* ---------- tab: LFC fixtures and table ---------- */
+  function tabLt() {
+    var X = ffx();
+    if (!X || !X.fx || !X.teams) return '<div class="fb-body"><div class="fb-note">' + (X && X.err ? 'Fixtures could not be read: ' + esc(X.err) : 'Reading the fixtures\u2026') + '</div></div>';
+    var liv = null; Object.keys(X.teams).forEach(function (k) { if (X.teams[k] === 'LIV') liv = Number(k); });
+    var mine = X.fx.filter(function (f) { return f.team_h === liv || f.team_a === liv; }).sort(function (a, b) { return String(a.kickoff_time || '').localeCompare(String(b.kickoff_time || '')); });
+    var isDone = function (f) { return f.finished || f.finished_provisional; };
+    var past = mine.filter(isDone).slice(-3), next = mine.filter(function (f) { return !isDone(f); }).slice(0, 6);
+    var row = function (f) {
+      var home = f.team_h === liv, opp = esc(X.teams[home ? f.team_a : f.team_h] || '?'), k = f.kickoff_time ? new Date(f.kickoff_time) : null;
+      var when = k && isFinite(k.getTime()) ? k.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + (isDone(f) ? '' : ' \u00B7 ' + k.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })) : 'TBC';
+      var lv = f.started && !isDone(f), sc = (isDone(f) || lv) ? (home ? f.team_h_score + '-' + f.team_a_score : f.team_a_score + '-' + f.team_h_score) : '';
+      var res = '', ms = home ? f.team_h_score : f.team_a_score, os = home ? f.team_a_score : f.team_h_score;
+      if (isDone(f) && ms != null) res = ms > os ? ' \u2705' : ms < os ? ' \u274C' : ' \u2796';
+      return '<div class="fb-fx' + (lv ? ' live' : '') + '" style="grid-template-columns:minmax(0,1fr) auto"><span><b>' + (home ? 'LIV v ' + opp : opp + ' v LIV') + '</b>' + (sc ? ' <b class="s">' + sc + '</b>' : '') + res + (lv ? ' \u25CF ' + (f.minutes || '') + '\u2019' : '') + '</span><span class="st">' + esc(when) + '</span></div>';
+    };
+    var main = '<div class="fb-cap"><span>Liverpool, Premier League</span><span></span></div>' + asOf() + past.map(row).join('') + (next.length ? '<div class="fb-fxd">Coming up</div>' + next.map(row).join('') : '<div class="fb-note">No more fixtures in the FPL feed.</div>');
+    // league table from this season's finished results
+    var T = {}; Object.keys(X.teams).forEach(function (k) { T[k] = { n: X.teams[k], p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }; });
+    X.fx.forEach(function (f) {
+      if (!isDone(f) || f.team_h_score == null || f.team_a_score == null) return;
+      var h = T[f.team_h], a = T[f.team_a]; if (!h || !a) return;
+      h.p++; a.p++; h.gf += f.team_h_score; h.ga += f.team_a_score; a.gf += f.team_a_score; a.ga += f.team_h_score;
+      if (f.team_h_score > f.team_a_score) { h.w++; a.l++; h.pts += 3; } else if (f.team_h_score < f.team_a_score) { a.w++; h.l++; a.pts += 3; } else { h.d++; a.d++; h.pts++; a.pts++; }
+    });
+    var tab = Object.keys(T).map(function (k) { return T[k]; }).sort(function (a, b) { return b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.n.localeCompare(b.n); });
+    var t = '<table class="fb-lt"><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr>';
+    tab.forEach(function (r, i) { var gd = r.gf - r.ga; t += '<tr' + (r.n === 'LIV' ? ' class="me"' : '') + '><td>' + (i + 1) + '</td><td>' + esc(r.n) + '</td><td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td><td>' + (gd > 0 ? '+' : '') + gd + '</td><td>' + r.pts + '</td></tr>'; });
+    t += '</table><div class="fb-legend">Worked out from this season\u2019s finished results in the FPL feed; it can differ from the real table after a postponement or a points deduction. Premier League only (cups are in the FPL app).</div>';
+    return '<div class="fb-body fb-two"><div class="fb-main">' + main + '</div><div class="fb-main"><p class="fb-cap" style="margin:0 0 6px"><span>Premier League table</span></p>' + t + '</div></div>';
+  }
+
+  /* ---------- draw ---------- */
+  function body() {
+    try { return S.tab === 'fx' ? tabFx() : S.tab === 'lfc' ? tabLfc() : S.tab === 'lt' ? tabLt() : tabFpl(); }
+    catch (e) { return '<div class="fb-body"><div class="fb-note">This view could not be drawn (' + esc(String(e && e.message || e).slice(0, 80)) + ').</div></div>'; }
+  }
+  function render(force) {
+    var el = S.el || (S.el = document.getElementById('fbBox')); if (!el) return;
+    css();
+    var tabs = '<div class="fb-tabs" role="tablist">' + TABS.map(function (t) { return '<button type="button" role="tab" data-t="' + t[0] + '" class="' + (t[0] === 'lfc' || t[0] === 'lt' ? 'lfc ' : '') + (t[0] === S.tab ? 'on' : '') + '" aria-selected="' + (t[0] === S.tab) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
+    var h = tabs + body();
+    if (!force && h === S.html) return;
+    var keep = el.querySelector('.fb-tabs'), sx = keep ? keep.scrollLeft : 0;
+    S.html = h; el.innerHTML = h; el.hidden = false;
+    var kt = el.querySelector('.fb-tabs'); if (kt) kt.scrollLeft = sx;
+    el.querySelectorAll('.fb-tabs button').forEach(function (b) { b.addEventListener('click', function () { S.tab = b.getAttribute('data-t'); try { localStorage.setItem('pal_fb_tab', S.tab); } catch (e) {} render(true); load(false); }); });
+  }
+  function liveNow() { var X = ffx(); return !!(X && X.fx && X.fx.some(function (f) { return f.started && !(f.finished || f.finished_provisional); })); }
+  function load(force) {
+    var X = ffx(); if (!X || typeof ffxLoad !== 'function' || document.hidden) return;
+    var age = Date.now() - (X.at || 0), need = !X.fx || force || age > (liveNow() ? 55000 : 15 * 60000);
+    if (!need) return;
+    var p = ffxLoad(true); if (p && p.then) p.then(function () { render(false); }, function () { render(false); });
+  }
+  function start() {
+    if (S.timer) return;
+    S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
+  }
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.00' };
+})();
