@@ -1,4 +1,4 @@
-/* pal-football.js v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -141,9 +141,13 @@
     return players.map(function (p) { var a = avOf(p, ov); return a ? { n: p.n, lv: a.lv, w: a.w, c: a.c, t: a.t } : null; }).filter(Boolean)
       .sort(function (x, y) { return (x.lv === 'out' ? 0 : 1) - (y.lv === 'out' ? 0 : 1) || String(x.n).localeCompare(String(y.n)); });
   }
+  function mayBeOld(X) {   // v1.08: a saved copy only matters while a match is live or has kicked off
+    if (!Array.isArray(X.fx)) return true; var now = Date.now();
+    return X.fx.some(function (f) { if (f.finished || f.finished_provisional) return false; if (f.started) return true; var k = Date.parse(f.kickoff_time); return isFinite(k) && k - now < 10 * 60000; });
+  }
   function asOf() {
     var X = ffx(); if (!X || !X.at) return '';
-    var old = !!(X.stale && (X.ageMs || 0) > 10 * 60000);   // v1.07: a saved copy under 10 minutes old is not worth a warning
+    var old = !!(X.stale && (X.ageMs || 0) > 10 * 60000 && mayBeOld(X));   // v1.07: a saved copy under 10 minutes old is not worth a warning
     var t = new Date(X.at - (X.stale && X.ageMs ? X.ageMs : 0)), w = t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     return '<div class="fb-asof' + (old || X.err ? ' warn' : '') + '">' + (X.err ? '\u26A0 Could not refresh (' + esc(X.err) + '). ' : old ? '\u26A0 FPL not responding. ' : '') + 'Scores read ' + w + '</div>';
   }
@@ -339,5 +343,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.07' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.08' };
 })();
