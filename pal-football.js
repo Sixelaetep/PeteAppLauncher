@@ -150,7 +150,7 @@
   /* ---------- tab: FPL ---------- */
   function tabFpl() {
     var x = ext(), sel = (typeof pxFfCardSquad === 'function') ? pxFfCardSquad() : null;
-    if (!sel) return '<div class="fb-body"><div class="fb-note">No FPL squad has reached Home yet. Open the FPL app on this device, lock in or load your squad, then come back.</div></div>';
+    if (!sel) return '<div class="fb-body" style="display:block"><div class="fb-note">No FPL squad has reached Home yet. Open the FPL app on this device, lock in or load your squad, then come back.</div></div>';
     var d = sel.d, cur = sel.cur, rows = { 1: [], 2: [], 3: [], 4: [] };
     d.starters.forEach(function (p) { if (rows[p.t]) rows[p.t].push(p); });
     var form = [2, 3, 4].map(function (t) { return rows[t].length; }).join('-');
@@ -223,7 +223,7 @@
   function lfcData() { var x = ext(), l = x && x.lfc; return (l && Array.isArray(l.starters) && l.starters.length && Array.isArray(l.bench)) ? l : null; }
   function tabLfc() {
     var l = lfcData();
-    if (!l) return '<div class="fb-body"><div class="fb-note">No Liverpool team has reached Home yet. Open the FPL app and its Liverpool tab once, then come back.</div></div>';
+    if (!l) return '<div class="fb-body" style="display:block"><div class="fb-note">No Liverpool team has reached Home yet. Open the FPL app and its Liverpool tab once, then come back.</div></div>';
     var ov = null; try { ov = pxFeedRead('fantasy'); } catch (e) {}
     var live = (ov && ov.lfc && ov.lfc.p && Date.parse(ov.fetchedAt) > (Number(l.at) || 0)) ? ov : null;
     var pf = function (p) { return Object.assign({ b: l.kb, c: l.kc, tm: l.tm || 'LIV' }, p); };
