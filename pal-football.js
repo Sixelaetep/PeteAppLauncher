@@ -1,4 +1,4 @@
-/* pal-football.js v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -15,6 +15,11 @@
   function lum(c) { var m = /^#(..)(..)(..)$/.exec(c), f = function (v) { v = parseInt(v, 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(m[1]) + 0.7152 * f(m[2]) + 0.0722 * f(m[3]) > 0.4 ? '#111111' : '#FFFFFF'; }
   function num(n) { return Number(n).toLocaleString('en-GB'); }
   function ffx() { return (typeof FFX !== 'undefined') ? FFX : null; }
+  function badge(short, h) {   // club badge: Liverpool uses the local crest; others the Premier League badge by FPL club code; nothing if unknown
+    h = h || 18; var X = ffx(), c = X && X.codes && X.codes[short];
+    var src = short === 'LIV' ? 'icons/lfc-crest.svg' : (c ? 'https://resources.premierleague.com/premierleague/badges/50/t' + c + '.png' : '');
+    return src ? '<img class="fb-bd" alt="" loading="lazy" style="height:' + h + 'px" src="' + src + '" onerror="this.style.display=\'none\'">' : '';
+  }
   function ext() { try { return typeof pxFfExt === 'function' ? pxFfExt() : null; } catch (e) { return null; } }
 
   /* ---------- styles ---------- */
@@ -55,7 +60,7 @@
       '.fb-o i.d1{background:#37C97E}.fb-o i.d2{background:#5BAE5B}.fb-o i.d3{background:#9AA0A6}.fb-o i.d4{background:#E08A3C}.fb-o i.d5{background:#D8453B}',
       '.fb-bench{margin-top:10px;background:rgba(0,0,0,.22);border-radius:10px;padding:8px 2px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}.fb-bench.s3{grid-template-columns:repeat(3,minmax(0,1fr))}',
       '.fb-bench .fb-p{max-width:none}.fb-bl{grid-column:1/-1;text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.75);margin-bottom:2px}',
-      '.fb-note{font:400 12px/1.45 var(--f);color:var(--ink3);padding:6px 2px}',
+      '.fb-bd{width:auto;vertical-align:middle;margin:0 4px}.fb-fx .h .fb-bd{margin:0 0 0 4px}.fb-tabs .fb-bd{margin:0 4px 0 0;vertical-align:-3px}.fb-pl{display:block}.fb-note{font:400 12px/1.45 var(--f);color:var(--ink3);padding:6px 2px}',
       '.fb-legend{font-size:10.5px;color:var(--ink3);margin-top:6px;line-height:1.5}',
       '.fb-fxd{font:700 11px var(--f);letter-spacing:.03em;text-transform:uppercase;color:var(--ink2);margin:10px 0 4px}',
       '.fb-fx{display:grid;grid-template-columns:minmax(0,1fr) 64px minmax(0,1fr) 38px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--sep);font-size:13px}',
@@ -201,12 +206,15 @@
       var st = fin ? 'FT' : lv ? (f.minutes ? esc(f.minutes) + '\u2019' : 'Live') : '';
       var liv = X.teams[f.team_h] === 'LIV' || X.teams[f.team_a] === 'LIV', pl = '';
       if (sq) {
-        var inFx = function (p) { return p && (p.tm === X.teams[f.team_h] || p.tm === X.teams[f.team_a]); };
         var one = function (p, it) { var t = esc(p.n) + (p.cap === 1 ? ' (C)' : '') + esc(evIcons(p, f)); return it ? '<i>' + t + '</i>' : t; };
-        var all = sq.starters.filter(inFx).sort(function (a, b) { return (a.t || 0) - (b.t || 0); }).map(function (p) { return one(p, false); }).concat(sq.bench.filter(inFx).map(function (p) { return one(p, true); }));
-        if (all.length) pl = '<span class="pl">' + all.join(', ') + '</span>';
+        [X.teams[f.team_h], X.teams[f.team_a]].forEach(function (tn) {
+          var of = function (p) { return p && p.tm === tn; };
+          var all = sq.starters.filter(of).sort(function (a, b) { return (a.t || 0) - (b.t || 0); }).map(function (p) { return one(p, false); }).concat(sq.bench.filter(of).map(function (p) { return one(p, true); }));
+          if (all.length) pl += '<span class="fb-pl">' + badge(tn, 14) + '<b>' + esc(tn) + '</b>: ' + all.join(', ') + '</span>';
+        });
+        if (pl) pl = '<span class="pl">' + pl + '</span>';
       }
-      h += '<div class="fb-fx' + (lv ? ' live' : '') + (liv ? ' lfc' : '') + '"><span class="h">' + nm(f.team_h) + '</span>' + mid + '<span class="a">' + nm(f.team_a) + '</span><span class="st">' + st + '</span>' + pl + '</div>';
+      h += '<div class="fb-fx' + (lv ? ' live' : '') + (liv ? ' lfc' : '') + '"><span class="h">' + nm(f.team_h) + badge(X.teams[f.team_h], 18) + '</span>' + mid + '<span class="a">' + badge(X.teams[f.team_a], 18) + nm(f.team_a) + '</span><span class="st">' + st + '</span>' + pl + '</div>';
     });
     return h + '<div class="fb-legend">Your players are listed under each match, bench in italics. Goals, assists and cards show once a match has started.</div></div>';
   }
@@ -256,7 +264,7 @@
       var lv = f.started && !isDone(f), sc = (isDone(f) || lv) ? (home ? f.team_h_score + '-' + f.team_a_score : f.team_a_score + '-' + f.team_h_score) : '';
       var res = '', ms = home ? f.team_h_score : f.team_a_score, os = home ? f.team_a_score : f.team_h_score;
       if (isDone(f) && ms != null) res = ms > os ? ' \u2705' : ms < os ? ' \u274C' : ' \u2796';
-      return '<div class="fb-fx' + (lv ? ' live' : '') + '" style="grid-template-columns:minmax(0,1fr) auto"><span><b>' + (home ? 'LIV v ' + opp : opp + ' v LIV') + '</b>' + (sc ? ' <b class="s">' + sc + '</b>' : '') + res + (lv ? ' \u25CF ' + (f.minutes || '') + '\u2019' : '') + '</span><span class="st">' + esc(when) + '</span></div>';
+      return '<div class="fb-fx' + (lv ? ' live' : '') + '" style="grid-template-columns:minmax(0,1fr) auto"><span><b>' + (home ? badge('LIV', 18) + 'LIV v ' + opp + badge(X.teams[f.team_a], 18) : badge(X.teams[f.team_h], 18) + opp + ' v LIV' + badge('LIV', 18)) + '</b>' + (sc ? ' <b class="s">' + sc + '</b>' : '') + res + (lv ? ' \u25CF ' + (f.minutes || '') + '\u2019' : '') + '</span><span class="st">' + esc(when) + '</span></div>';
     };
     var main = '<div class="fb-cap"><span>Liverpool, Premier League</span><span></span></div>' + asOf() + past.map(row).join('') + (next.length ? '<div class="fb-fxd">Coming up</div>' + next.map(row).join('') : '<div class="fb-note">No more fixtures in the FPL feed.</div>');
     // league table from this season's finished results
@@ -269,7 +277,7 @@
     });
     var tab = Object.keys(T).map(function (k) { return T[k]; }).sort(function (a, b) { return b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.n.localeCompare(b.n); });
     var t = '<table class="fb-lt"><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr>';
-    tab.forEach(function (r, i) { var gd = r.gf - r.ga; t += '<tr' + (r.n === 'LIV' ? ' class="me"' : '') + '><td>' + (i + 1) + '</td><td>' + esc(r.n) + '</td><td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td><td>' + (gd > 0 ? '+' : '') + gd + '</td><td>' + r.pts + '</td></tr>'; });
+    tab.forEach(function (r, i) { var gd = r.gf - r.ga; t += '<tr' + (r.n === 'LIV' ? ' class="me"' : '') + '><td>' + (i + 1) + '</td><td>' + badge(r.n, 16) + esc(r.n) + '</td><td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td><td>' + (gd > 0 ? '+' : '') + gd + '</td><td>' + r.pts + '</td></tr>'; });
     t += '</table><div class="fb-legend">Worked out from this season\u2019s finished results in the FPL feed; it can differ from the real table after a postponement or a points deduction. Premier League only (cups are in the FPL app).</div>';
     return '<div class="fb-body fb-two"><div class="fb-main">' + main + '</div><div class="fb-main"><p class="fb-cap" style="margin:0 0 6px"><span>Premier League table</span></p>' + t + '</div></div>';
   }
@@ -282,7 +290,7 @@
   function render(force) {
     var el = S.el || (S.el = document.getElementById('fbBox')); if (!el) return;
     css();
-    var tabs = '<div class="fb-tabs" role="tablist">' + TABS.map(function (t) { return '<button type="button" role="tab" data-t="' + t[0] + '" class="' + (t[0] === 'lfc' || t[0] === 'lt' ? 'lfc ' : '') + (t[0] === S.tab ? 'on' : '') + '" aria-selected="' + (t[0] === S.tab) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
+    var tabs = '<div class="fb-tabs" role="tablist">' + TABS.map(function (t) { return '<button type="button" role="tab" data-t="' + t[0] + '" class="' + (t[0] === 'lfc' || t[0] === 'lt' ? 'lfc ' : '') + (t[0] === S.tab ? 'on' : '') + '" aria-selected="' + (t[0] === S.tab) + '">' + (t[0] === 'lfc' || t[0] === 'lt' ? badge('LIV', 15) : '') + esc(t[1]) + '</button>'; }).join('') + '</div>';
     var h = tabs + body();
     if (!force && h === S.html) return;
     var keep = el.querySelector('.fb-tabs'), sx = keep ? keep.scrollLeft : 0;
@@ -309,5 +317,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.01' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.02' };
 })();
