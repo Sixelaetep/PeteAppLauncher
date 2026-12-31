@@ -22,6 +22,10 @@
 // not real access control, because the data behind it is already
 // public on FPL's own site.
 //
+// v1.11 (31 Dec 2026): logs showed FPL answering this function with HTTP 403 for minutes at a time. (1) A 403 or 429 from FPL is
+// not retried, and starts a 3-minute pause (row 'meta:paused' in ff_api_cache): during it a route that has a saved copy is answered from
+// it (flagged stale, x-pal-note says why) without calling FPL again, so the function stops hammering FPL while it is refusing us.
+// (2) x-pal-force-fresh accepts a copy younger than 45 s for fixtures (live scores), 90 s for entry routes, 5 min for everything else.
 // v1.10 (31 Dec 2026): (1) x-pal-force-fresh no longer skips a copy that is under 45 seconds old (every app load and
 // every launcher read was forcing a live FPL call, bursts of about 25 at a time, which FPL appears to refuse); live
 // scores still refresh at their one-minute rhythm. (2) When FPL fails and the saved copy is sent, the reason is now
@@ -65,6 +69,8 @@ async function fetchWithRetry(url: string): Promise<Response> {
   try {
     const res = await fetch(url, { headers: UPSTREAM_HEADERS });
     if (res.ok) return res;
+    // v1.11: a refusal (403/429) is not retried; the caller pauses live calls for a few minutes
+    if (res.status === 403 || res.status === 429) throw new Error(`FPL returned HTTP ${res.status} (refused, not retried)`);
     // Non-2xx but FPL did respond — one retry in case it's transient
     // (rate limit, brief upstream hiccup), then surface the real status.
     await new Promise((r) => setTimeout(r, 500));
@@ -132,7 +138,12 @@ async function fetchLeagueStandings(id: string, page: string): Promise<Response>
 // route key -> [upstream path builder, cache TTL in ms]
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 const FIFTEEN_MIN = 15 * 60 * 1000;
-const FORCE_MIN_AGE_MS = 45 * 1000;   // v1.10: a forced read still uses a copy younger than this
+const PAUSE_MS = 3 * 60 * 1000;   // v1.11: after FPL refuses us (403/429), no live calls for this long
+function forceMinAge(key: string): number {   // v1.11: a forced read still uses a copy younger than this
+  if (key === 'fixtures') return 45 * 1000;
+  if (key.startsWith('entry:')) return 90 * 1000;
+  return 5 * 60 * 1000;
+}
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -283,9 +294,22 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
 
   const ageMs = cached ? Date.now() - new Date(cached.fetched_at).getTime() : Infinity;
-  const cacheIsFresh = !!cached && ageMs < (forceFresh ? Math.min(ttl, FORCE_MIN_AGE_MS) : ttl);
+  const cacheIsFresh = !!cached && ageMs < (forceFresh ? Math.min(ttl, forceMinAge(cacheKey)) : ttl);
   if (cacheIsFresh) {
     return jsonResponse(cached!.payload, 200, { 'x-pal-cache': 'hit' });
+  }
+
+  // v1.11: FPL refused us a moment ago: serve the saved copy without calling again (if there is one).
+  if (cached) {
+    const { data: pz } = await supabase.from('ff_api_cache').select('payload').eq('route', 'meta:paused').maybeSingle();
+    const until = pz && pz.payload && Number((pz.payload as { until?: number }).until);
+    if (until && until > Date.now()) {
+      return jsonResponse(cached.payload, 200, {
+        'x-pal-cache': 'stale',
+        'x-pal-cache-age-ms': String(ageMs),
+        'x-pal-note': 'upstream: paused after FPL refused us, retrying at ' + new Date(until).toISOString().slice(11, 16) + ' UTC',
+      });
+    }
   }
 
   // Cache missing or stale — try FPL live.
@@ -317,6 +341,9 @@ Deno.serve(async (req: Request) => {
     // v1.10: say why FPL failed (log line and x-pal-note), whether or not there is a saved copy.
     const why = String(err instanceof Error ? err.message : err).replace(/[^\x20-\x7E]/g, ' ').slice(0, 160);
     console.error(`pal-fpl-proxy: ${cacheKey} upstream failed: ${why}`);
+    if (/HTTP (403|429)/.test(why)) {   // v1.11: pause live calls
+      try { await supabase.from('ff_api_cache').upsert({ route: 'meta:paused', payload: { until: Date.now() + PAUSE_MS }, fetched_at: new Date().toISOString() }); } catch (_e) { /* the pause is best effort */ }
+    }
 
     // FPL unreachable or errored after retry — fall back to whatever's
     // cached, however stale, rather than failing outright.
