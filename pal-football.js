@@ -1,4 +1,4 @@
-/* pal-football.js v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -227,7 +227,7 @@
     if (!l) return '<div class="fb-body" style="display:block"><div class="fb-note">No Liverpool team has reached Home yet. Open the FPL app and its Liverpool tab once, then come back.</div></div>';
     // v1.03 (LFC-AUTO): the team is the latest line-up from ESPN (pal-lfc-lineup.js, confirmed team for the next match when out, else the latest match), matched to the squad the
     // Fantasy app published; if ESPN has nothing yet the published team (ESPN or FPL based) is shown as it is. The source line is always shown at the top.
-    var allP = l.starters.concat(l.bench, l.rest || []), starters = l.starters, bench = l.bench, rest = l.rest || [], line = l.line || l.title || 'Liverpool', formation = '';
+    var useLu = false, allP = l.starters.concat(l.bench, l.rest || []), starters = l.starters, bench = l.bench, rest = l.rest || [], line = l.line || l.title || 'Liverpool', formation = '';
     try {
       var PL = window.PalLfcLineup, lu = PL ? PL.resolve(allP.map(function (p) { return { id: p.id, n: p.n, fn: p.fn || '', t: p.t }; })) : null;
       if (lu && lu.starters.length === 11) {
@@ -236,7 +236,7 @@
         starters = lu.starters.map(cv); bench = lu.bench.map(function (x, i) { return cv(x, 100 + i); });
         var inTeam = {}; starters.concat(bench).forEach(function (q) { inTeam[q.id] = 1; });
         rest = allP.filter(function (p) { return !inTeam[p.id] && !(p.id < 0); });
-        line = (lu.confirmed ? '\u2705 ' : '') + lu.line; formation = lu.form || '';
+        line = (lu.confirmed ? '\u2705 ' : '') + lu.line; formation = lu.form || ''; useLu = true;
       }
     } catch (e) {}
     var ov = null; try { ov = pxFeedRead('fantasy'); } catch (e) {}
@@ -249,7 +249,7 @@
     var sub = function (p) {
       var f = live && live.lfc.p[p.id], k = f && Array.isArray(f.k) ? f.k : (Array.isArray(p.k) ? p.k : []);
       var g = k[1] || 0, as = k[2] || 0, cs = k[3] || 0, s2 = p.t === 1 ? 'CS ' + cs + ' Sv ' + (k[4] || 0) : p.t === 2 ? 'G' + g + ' A' + as + ' CS' + cs : 'G' + g + ' A' + as;
-      return ((window.PalLfcLineup && (p.ev || p.on || p.off)) ? '<span class="fb-m" title="This match" style="letter-spacing:1px">' + esc(window.PalLfcLineup.icons(p)) + '</span>' : '') + (k.length ? '<span class="fb-m" title="Season">' + esc(k[0] || 0) + ' pts</span><span class="fb-m" title="Season">' + esc(s2) + '</span>' : '');
+      return ((window.PalLfcLineup && (p.ev || p.on || p.off)) ? '<span class="fb-m" title="This match" style="letter-spacing:1px">' + esc(window.PalLfcLineup.icons(p)) + '</span>' : '') + (k.length && !useLu ? '<span class="fb-m" title="Season">' + esc(k[0] || 0) + ' pts</span><span class="fb-m" title="Season">' + esc(s2) + '</span>' : '');
     };
     var pl = function (p) { var q = pf(p); return plate(q, { av: flagged(p), sub: sub(p) }); };
     var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(line) + '</span><span>' + esc(form) + '</span></div><div class="fb-pitch red">';
@@ -257,7 +257,7 @@
     main += '</div>';
     var subs = bench.filter(function (p) { return !flagged(p); });
     if (subs.length) main += '<div class="fb-pitch red" style="margin-top:8px;padding:8px 2px"><div class="fb-bl" style="text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.8)">Substitutes</div><div class="fb-row">' + subs.map(pl).join('') + '</div></div>';
-    main += '<div class="fb-legend">Icons are this match: \u26BD goal, \uD83C\uDD70\uFE0F assist, \uD83D\uDFE8 yellow, \uD83D\uDFE5 red, \uD83E\uDDE4 saves, \uD83D\uDD3B off, \uD83D\uDD3C on. The numbers under each name are the season: points, then G goals, A assists, CS clean sheets.</div>';
+    main += '<div class="fb-legend">' + (useLu ? 'Icons are this match: \u26BD goal, \uD83C\uDD70\uFE0F assist, \uD83D\uDFE8 yellow, \uD83D\uDFE5 red, \uD83E\uDDE4 saves, \uD83D\uDD3B off, \uD83D\uDD3C on.' : 'Numbers under each name are the season: points, then G goals, A assists, CS clean sheets.') + '</div>';
     var t0 = new Date(live ? live.fetchedAt : Number(l.at) || 0);
     if (isFinite(t0.getTime()) && t0.getTime() > 0) main += '<div class="fb-asof">Stats and injury flags as of ' + (t0.toDateString() === new Date().toDateString() ? '' : t0.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ') + t0.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</div>';
     var inj;
@@ -338,5 +338,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.04' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.05' };
 })();
