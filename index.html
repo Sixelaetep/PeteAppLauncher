@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P Apps v12.155</title>
+<title>P Apps v12.156</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <!-- PET-124 v11.20: connection hint only — opens DNS/TLS to Supabase while the page parses, ahead of the session
@@ -837,6 +837,8 @@ body { font-feature-settings:'tnum' 1; }
 .home-grid { display:none !important; }   /* v12.150 (DASH-2): the tiles are gone; the dash cards are the Home. The elements stay as sinks for the feeds. */
 .dash-bar { display:flex; justify-content:flex-end; margin:10px 0 0; } .dash-tg { border:1px solid var(--sep); background:var(--surface); color:var(--ink2); border-radius:16px; padding:3px 11px; font:500 12px var(--f); cursor:pointer; }
 .dash.dash-off .dash-keys { display:none; }
+.dk { height:116px; min-height:116px; } @media (max-width:599px) { .dk { height:112px; min-height:112px; } }   /* v12.156: one fixed size so a card never changes size while it cycles */
+.dk b { min-height:0; }
 .dk-h { display:flex; align-items:center; gap:7px; } .dk-ic { width:22px; height:22px; border-radius:7px; background:var(--dk-c); color:#fff; display:grid; place-items:center; flex:none; } .dk-ic svg { display:block; } .dk-ic.crest { background:#fff; border:1px solid var(--sep); } .dk-ic img { width:16px; height:16px; object-fit:contain; display:block; }
 .dk { position:relative; min-height:86px; } .dk .sl { display:none; } .dk .sl.on { display:block; }
 .dk .dots { position:absolute; right:8px; top:9px; display:flex; gap:2px; } .dk .dots i { width:9px; height:9px; position:relative; cursor:pointer; } .dk .dots i::after { content:''; position:absolute; left:2px; top:2px; width:5px; height:5px; border-radius:50%; background:var(--dk-c); opacity:.28; } .dk .dots i.on::after { opacity:1; }
@@ -1471,7 +1473,8 @@ const SB_KEY  = window.PAL_CONFIG.SB_KEY;
 const KNOWN_USERS = window.PAL_CONFIG.KNOWN_USERS;
 
 // ── State ──────────────────────────────────────────────────────────
-const LAUNCHER_VERSION = 'v12.155';   // v12.155 (DASH-ICON): each dash card has its app's icon at the top
+const LAUNCHER_VERSION = 'v12.156';   // v12.156 (DASH-3): fixed dash card size, Read cycles active books and audiobooks, Liverpool card adds league position
+// prev:   // v12.155 (DASH-ICON): each dash card has its app's icon at the top
 // prev:   // v12.154 (FOOTBALL-1 fix v12.152-T5): club badges, team shown for players in FPL fixtures, Liverpool crest on the LFC tabs (pal-football.js 1.02)
 // prev:   // v12.153 (FOOTBALL-1 follow-up): a tap on the football box opens the FPL app (pal-football.js 1.01)
 // prev:   // v12.152 (FOOTBALL-1): football box under the dash cards (pal-football.js)
@@ -5508,6 +5511,23 @@ const PX_DK_COL = { attn: '#C27A00', gym: '#5E9B14', budget: '#0F9D76', fantasy:
 // (#homeGrid is hidden; its old figures stay as sinks for the feeds). Hide dash cards collapses the card section (kept per device).
 const PX_DASH_IDX = {};   // card key -> slide now showing (kept across re-draws so a refresh does not jump back to slide 1)
 let PX_DASH_TIMER = null;
+// v12.156: Liverpool's Premier League position worked out from this season's finished results in the FPL fixtures feed (as the football box's table)
+function pxOrd(n) { const v = n % 100; return (v >= 11 && v <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); }
+function pxLfcPos() {
+  try {
+    const tm = FFX.teams, fx = FFX.fx; if (!tm || !Array.isArray(fx)) return null;
+    const T = {}; Object.keys(tm).forEach(function (k) { T[k] = { n: tm[k], p: 0, gf: 0, ga: 0, pts: 0 }; });
+    fx.forEach(function (f) {
+      if (!(f.finished || f.finished_provisional) || f.team_h_score == null || f.team_a_score == null) return;
+      const h = T[f.team_h], a = T[f.team_a]; if (!h || !a) return;
+      h.p++; a.p++; h.gf += f.team_h_score; h.ga += f.team_a_score; a.gf += f.team_a_score; a.ga += f.team_h_score;
+      if (f.team_h_score > f.team_a_score) h.pts += 3; else if (f.team_h_score < f.team_a_score) a.pts += 3; else { h.pts++; a.pts++; }
+    });
+    const tab = Object.keys(T).map(function (k) { return T[k]; }).sort(function (a, b) { return b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.n.localeCompare(b.n); });
+    const i = tab.findIndex(function (r) { return r.n === 'LIV'; });
+    return i < 0 || !tab[i].p ? null : { pos: i + 1, pts: tab[i].pts, p: tab[i].p };
+  } catch (e) { return null; }
+}
 function pxDashCards() {
   const slot = {}, p2 = function (n) { return String(n).padStart(2, '0'); };
   const open = function (app, view) { return function () { if (view) pxOpen(app, { view: view }); else switchTo(app, document.querySelector('[data-target=' + app + ']')); }; };
@@ -5544,7 +5564,17 @@ function pxDashCards() {
     }
   } catch (e) {}
   try {   // Read
-    const rd = TODAY.reading; slot.reading = [{ key: 'reading', app: 'reading', k: 'Read', slides: [{ b: rd ? rd.t : 'Open Read', s: rd ? rd.m : '', go: open('reading') }] }];
+    const rd = TODAY.reading, sl = [];
+    // v12.156: one slide per book and audiobook being read (marked active, or read in the last 30 days and not finished), from the Read app's contract
+    const rc = pxContractCard('reading', function (x) { return x && Array.isArray(x.wishlist); }), wl = rc && rc.card ? rc.card.wishlist : [], cut = new Date(Date.now() - 30 * 86400000), cutISO = cut.getFullYear() + '-' + p2(cut.getMonth() + 1) + '-' + p2(cut.getDate());
+    wl.filter(function (w) { return w && w.title && (w.type === 'book' || w.type === 'audiobook') && !w.completedDate && !w.manualComplete && (w.active === true || (w.readingEntries || []).some(function (e) { return e.date >= cutISO; })); })
+      .sort(function (a, b) { return (a.type === b.type ? 0 : a.type === 'book' ? -1 : 1) || (a.manualOrder || 0) - (b.manualOrder || 0); })
+      .forEach(function (w) {
+        const es = (w.readingEntries || []), last = es.length ? es[es.length - 1].pageTo || 0 : 0, pg = Number(w.pages) || 0, pct = pg && last ? Math.min(100, Math.round(last / pg * 100)) : null, au = w.type === 'audiobook';
+        sl.push({ b: w.title, s: (au ? '\uD83C\uDFA7 ' : '\uD83D\uDCD6 ') + (pct != null ? pct + '% through' : 'just started') + (!au && last && pg ? ' \u00B7 p. ' + last + ' of ' + pg : ''), go: open('reading') });
+      });
+    if (!sl.length) sl.push({ b: rd ? rd.t : 'Open Read', s: rd ? rd.m : '', go: open('reading') });
+    slot.reading = [{ key: 'reading', app: 'reading', k: 'Read', slides: sl }];
   } catch (e) {}
   try {   // Work (Fortnight)
     const f = TODAY.fort; slot.fortnight = [{ key: 'fortnight', app: 'fortnight', k: 'Work', slides: [{ b: f ? f.t : 'Open Work', s: f ? f.m : '', go: function () { launchFortnightTab({ stopPropagation: function () {} }, 'live'); } }] }];
@@ -5580,7 +5610,9 @@ function pxDashCards() {
     const m = pxNextLfc();
     if (m) {
       const d = new Date(m.ko), when = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' \u00B7 ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-      out.push({ key: 'lfc', app: 'fantasy', k: 'Next Liverpool match', slides: [{ b: m.home ? 'LIV v ' + m.opp : m.opp + ' v LIV', s: m.live ? 'Live now' : when, go: open('fantasy') }] });
+      const ls = [{ b: m.home ? 'LIV v ' + m.opp : m.opp + ' v LIV', s: m.live ? 'Live now' : when, go: open('fantasy') }], lp = pxLfcPos();
+      if (lp) ls.push({ b: lp.pos + pxOrd(lp.pos) + ' in the league', s: lp.pts + ' pts \u00B7 ' + lp.p + ' played', go: open('fantasy') });
+      out.push({ key: 'lfc', app: 'fantasy', k: 'Liverpool', slides: ls });
     }
     if (out.length) slot.fantasy = out;
   } catch (e) {}
