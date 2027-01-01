@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FPL v1.157</title>
+<title>FPL v1.158</title>
 <meta name="theme-color" content="#0C2F1E" id="metaThemeColor">
 <script>
 // Apply any explicit global theme preference before first paint —
@@ -1541,9 +1541,9 @@ html.pal-rail-min .tab-btn{font-size:0;gap:0}html.pal-rail-min .tab-btn .ti svg{
       <input type="file" id="importFile" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
     </div>
     <div class="card">
-      <h2>pal-fpl-proxy connection test</h2>
+      <h2>FPL and ESPN connection test</h2>
       <p style="margin-bottom:10px">Calls the proxy's <code>/bootstrap</code> route and checks the response
-      shape. This is what FF-003 onward all depend on — worth confirming green before anything else gets built.</p>
+      shape, then reads the fixtures (how old FPL's copy is) and ESPN's live scores (the backup). This is what FF-003 onward all depend on — worth confirming green before anything else gets built.</p>
       <button class="btn" id="testConnBtn" onclick="testConnection()">Test FPL Connection</button>
       <div class="diag-result" id="diagResult" style="display:none"></div>
     </div>
@@ -2938,7 +2938,7 @@ function ffSet(k, v) {   // v1.67 (Suite WP1.4): user-data writes report a refus
   if (window.PalShared && PalShared.safeSet) return PalShared.safeSet(k, v, 'Fantasy Football');
   try { localStorage.setItem(k, v); return true; } catch (e) { return false; }
 }
-const FF_VERSION = '1.157';   // v1.157 (ESPN-SCORES): when FPL refuses or sends an old copy, live scores (score, minute, full time) come from ESPN; points and player stats still from FPL.   // v1.155 (LFC-CARDS-3): Liverpool > Squad > Cards (all competitions, PL ban tracking).   // v1.154 (COLOURS-3b): the Liverpool entry in the left panel highlights red when selected.   // v1.153 (COLOURS-3): the app accent is FPL forest green (light #166534, dark #4CC97E), matching the launcher.
+const FF_VERSION = '1.158';   // v1.158 (CONN-TEST): the connection test in Settings also checks the FPL fixtures (age of the copy) and ESPN.   // v1.157 (ESPN-SCORES): when FPL refuses or sends an old copy, live scores (score, minute, full time) come from ESPN; points and player stats still from FPL.   // v1.155 (LFC-CARDS-3): Liverpool > Squad > Cards (all competitions, PL ban tracking).   // v1.154 (COLOURS-3b): the Liverpool entry in the left panel highlights red when selected.   // v1.153 (COLOURS-3): the app accent is FPL forest green (light #166534, dark #4CC97E), matching the launcher.
 var _ffDirty = 0, _ffAdviceStamp = -1, _ffAdviceAt = 0, _promptStamp = -2, _promptAdviceAt = 0;   // v1.147: _ffDirty counts changes to the team (transfers, lineup, settings); the prompt is reused while it and the analysis time are unchanged
 /* v1.134 (FF-063, Pete 31 Dec 2026): the launcher contract also carries total points, overall rank and the positions in the leagues you follow (summary.total, summary.rank, summary.lg), for the launcher's football box. Additive; no screen, data, storage or sync change. */
 /* v1.120 (FF-059): two days after the last match of the gameweek (and once FPL marks it finished) the Squad tab moves on to next week: the squad as set on the Next Week tab, its opponents, no points, a link to show the finished gameweek again (and back). Display only: no storage key, table, backup or export change; the launcher contract still carries this gameweek's squad as before. Also: the header badge read v1.118 since v1.119; it follows FF_VERSION again. */
@@ -5218,6 +5218,7 @@ async function testConnection() {
     return;
   }
   out.textContent = 'Calling pal-fpl-proxy/bootstrap…';
+  const extra = ffConnExtra();   // v1.158: fixtures and ESPN checked alongside, appended below whatever the bootstrap test shows
 
   try {
     const res = await fetch(FF_PROXY_URL + '/bootstrap', {
@@ -5247,8 +5248,30 @@ async function testConnection() {
     out.textContent = '✗ Request failed: ' + e.message +
       '\n\nCheck: has pal-fpl-proxy been deployed? Does FF_PROXY_KEY in this file match the PAL_PROXY_KEY secret set on the function?';
   } finally {
+    try { out.textContent += '\n\n' + await extra; } catch (e) {}
     btn.disabled = false; btn.textContent = 'Test FPL Connection';
   }
+}
+// v1.158 (CONN-TEST): fixtures through the proxy (how old the copy is) and ESPN's scoreboard (the live-score backup), each with its time taken
+async function ffConnExtra() {
+  const lines = [];
+  const t0 = Date.now();
+  try {
+    const r = await fetch(FF_PROXY_URL + '/fixtures', { headers: proxyHeaders(true) });
+    if (!r.ok) lines.push('\u2717 FPL fixtures: HTTP ' + r.status);
+    else {
+      const st = r.headers.get('x-pal-cache') === 'stale', age = Number(r.headers.get('x-pal-cache-age-ms')) || 0, j = await r.json();
+      lines.push((st ? '\u26A0 FPL fixtures: old saved copy, ' + Math.round(age / 60000) + ' min old' : '\u2713 FPL fixtures: fresh') + ' (' + (Array.isArray(j) ? j.length : 0) + ' matches, ' + (Date.now() - t0) + ' ms)');
+    }
+  } catch (e) { lines.push('\u2717 FPL fixtures: ' + e.message); }
+  const t1 = Date.now();
+  try {
+    const r = await fetch('https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard', { cache: 'no-store' });
+    if (!r.ok) lines.push('\u2717 ESPN scores: HTTP ' + r.status);
+    else { const j = await r.json(), ev = j.events || [], live = ev.filter(e => { const c = e.competitions && e.competitions[0]; return c && c.status && c.status.type && c.status.type.state === 'in'; }).length;
+      lines.push('\u2713 ESPN scores: connected (' + ev.length + ' matches on today\'s list, ' + live + ' live, ' + (Date.now() - t1) + ' ms)'); }
+  } catch (e) { lines.push('\u2717 ESPN scores: ' + e.message); }
+  return lines.join('\n');
 }
 
 // ── Squad (FF-003) ───────────────────────────────────────────────
