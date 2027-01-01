@@ -257,7 +257,7 @@
     var sub = function (p) {
       var f = live && live.lfc.p[p.id], k = f && Array.isArray(f.k) ? f.k : (Array.isArray(p.k) ? p.k : []);
       var g = k[1] || 0, as = k[2] || 0, cs = k[3] || 0, s2 = p.t === 1 ? 'CS ' + cs + ' Sv ' + (k[4] || 0) : p.t === 2 ? 'G' + g + ' A' + as + ' CS' + cs : 'G' + g + ' A' + as;
-      return ((window.PalLfcLineup && (p.ev || p.on || p.off)) ? '<span class="fb-m" title="This match" style="letter-spacing:1px">' + esc(window.PalLfcLineup.icons(p)) + '</span>' : '') + (k.length && !useLu ? '<span class="fb-m" title="Season">' + esc(k[0] || 0) + ' pts</span><span class="fb-m" title="Season">' + esc(s2) + '</span>' : '');
+      return ((window.PalLfcLineup && (p.ev || p.on || p.off)) ? '<span class="fb-m" title="This match" style="letter-spacing:1px">' + (window.PalLfcLineup.iconsHtml ? window.PalLfcLineup.iconsHtml(p) : esc(window.PalLfcLineup.icons(p))) + '</span>' : '') + (k.length && !useLu ? '<span class="fb-m" title="Season">' + esc(k[0] || 0) + ' pts</span><span class="fb-m" title="Season">' + esc(s2) + '</span>' : '');
     };
     var pl = function (p) { var q = pf(p); return plate(q, { av: flagged(p), sub: sub(p) }); };
     var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(line) + '</span><span>' + esc(form) + '</span></div><div class="fb-pitch red">';

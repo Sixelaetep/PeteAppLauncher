@@ -1,4 +1,4 @@
-/* pal-lfc-lineup.js v1.02 (Fantasy v1.140, launcher v12.163: copies saved by 1.00 had no goals or cards and a finished match was never re-read, so the icons were missing; the cache is now versioned); v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
+/* pal-lfc-lineup.js v1.03 (LFC-SUB-1: substitution mark = red left arrow off / green right arrow on, with the minute and an injury plaster; cache VER 3); v1.02 (Fantasy v1.140, launcher v12.163: copies saved by 1.00 had no goals or cards and a finished match was never re-read, so the icons were missing; the cache is now versioned); v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
    One shared reader for the Fantasy app and the Home football box, so the team is the same on both.
    Source: site.api.espn.com (unofficial, no key, browser reads allowed). Per match it gives the starting eleven, the whole bench (unused substitutes too),
    the formation and who came on. Before a match the team sheet appears about an hour before kick-off, so the team is the confirmed one as soon as ESPN has it.
@@ -8,7 +8,7 @@
    squad = [{ id, n (FPL web name), fn (FPL first + second name), t (1 GK, 2 DEF, 3 MID, 4 FWD) }]; matched players carry their id, others id = null. */
 (function () {
   'use strict';
-  var BASE = 'https://site.api.espn.com/apis/site/v2/sports/soccer/all', TEAM = '364', KEY = 'pal_lfc_lineup', VER = 2;   // v1.02: 2 = copies that carry this match's events; older copies (1.00, no events) are dropped and re-read
+  var BASE = 'https://site.api.espn.com/apis/site/v2/sports/soccer/all', TEAM = '364', KEY = 'pal_lfc_lineup', VER = 3;   // v1.02: 2 = copies that carry this match's events; older copies (1.00, no events) are dropped and re-read
   var cache = null, busy = null, listeners = [], lastTry = 0, lastErr = '';
 
   function load() { if (cache) return cache; try { var o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o && o.v === VER && o.s && o.s.length) cache = o; } catch (e) {} return cache; }
@@ -52,18 +52,39 @@
     if (e.y) o += '\uD83D\uDFE8';
     if (e.r) o += '\uD83D\uDFE5';
     if (e.v) o += '\uD83E\uDDE4' + e.v;
-    if (p.off) o += '\uD83D\uDD3B';
-    if (p.on) o += '\uD83D\uDD3C';
     return o;
   }
+  // v1.03: the substitution mark, as HTML. Coming off: red left arrow, grey right arrow; coming on: grey left arrow, green right arrow; then the minute, and a plaster if it was for an injury.
+  function subHtml(p) {
+    if (!p || !(p.off || p.on)) return '';
+    var on = !!p.on, min = p.sm ? String(p.sm).replace(/[^0-9+\u2032'\u2019]/g, '') : '', grey = '#9aa0a6';
+    return '<span class="lfc-sub" title="' + (on ? 'Came on' : 'Subbed off') + (p.sm ? ' ' + String(p.sm).replace(/[^0-9+\'\u2032]/g, '') : '') + (p.inj ? ' (injury)' : '') + '" style="white-space:nowrap">'
+      + '<span style="color:' + (on ? grey : '#d93025') + '">\u25C0\uFE0E</span><span style="color:' + (on ? '#1e9e4a' : grey) + '">\u25B6\uFE0E</span>'
+      + (min ? '<span style="font-size:.85em">' + min + '</span>' : '') + (p.inj ? '\uD83E\uDE79' : '') + '</span>';
+  }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  // Events (escaped) plus the substitution mark, ready to put in a page.
+  function iconsHtml(p) { var t = icons(p); return (t ? esc(t) : '') + (t && (p.off || p.on) ? ' ' : '') + subHtml(p); }
+  // The minute a player came on or went off (ESPN's "67'"), or ''.
+  function subMin(p) { var m = ''; (p.plays || []).forEach(function (x) { if (x.substitution && x.clock && x.clock.displayValue) m = String(x.clock.displayValue); }); return m; }
+  // Players who went off for an injury: ESPN's substitution text reads "X replaces Y because of an injury."
+  function hurtOf(sum) {
+    var h = {}; ((sum && sum.keyEvents) || []).forEach(function (k) {
+      var t = k && k.text || '', m = /replaces (.+?) because of an injury/i.exec(t);
+      if (m && k.type && /substitution/i.test(k.type.text || k.type.type || '')) h[norm(m[1])] = 1;
+    });
+    return h;
+  }
   function parseRoster(sum) {
+    var hurt = hurtOf(sum);
     var r = ((sum && sum.rosters) || []).filter(function (x) { return x.team && String(x.team.id) === TEAM; })[0];
     if (!r || !Array.isArray(r.roster)) return null;
     var st = [], bn = [];
     r.roster.forEach(function (p) {
       var a = p.athlete || {}, name = a.displayName || a.fullName || a.shortName; if (!name) return;
       var pos = (p.position && p.position.abbreviation) || '', ev = evOf(p.stats);
-      if (p.starter) st.push([name, pos, p.formationPlace || 0, p.subbedOut ? 1 : 0, ev]); else bn.push([name, pos, p.subbedIn ? 1 : 0, ev]);
+      var sm = subMin(p), flag = p.subbedOut || p.subbedIn ? (sm || 1) : 0;
+      if (p.starter) st.push([name, pos, p.formationPlace || 0, p.subbedOut ? flag : 0, ev, p.subbedOut && hurt[norm(name)] ? 1 : 0]); else bn.push([name, pos, p.subbedIn ? flag : 0, ev]);
     });
     if (st.length !== 11) return null;
     st.sort(function (a, b) { return a[2] - b[2]; });
@@ -132,8 +153,8 @@
     function one(r, isBench) {
       var p = find(r[0]), t = posType(r[1]) || (p && p.t) || 3, parts = r[0].split(' ');
       var ev = (isBench ? r[3] : r[4]) || null;
-      return p ? { id: p.id, n: p.n, t: p.t || t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], ev: ev, espn: r[0] }
-        : { id: null, n: parts.length > 1 ? parts.slice(1).join(' ').slice(0, 16) : r[0].slice(0, 16), t: t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], ev: ev, espn: r[0] };
+      return p ? { id: p.id, n: p.n, t: p.t || t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], sm: typeof (isBench ? r[2] : r[3]) === 'string' ? (isBench ? r[2] : r[3]) : '', inj: isBench ? 0 : (r[5] || 0), ev: ev, espn: r[0] }
+        : { id: null, n: parts.length > 1 ? parts.slice(1).join(' ').slice(0, 16) : r[0].slice(0, 16), t: t, on: isBench ? !!r[2] : false, off: isBench ? false : !!r[3], sm: typeof (isBench ? r[2] : r[3]) === 'string' ? (isBench ? r[2] : r[3]) : '', inj: isBench ? 0 : (r[5] || 0), ev: ev, espn: r[0] };
     }
     var starters = c.s.map(function (r) { return one(r, false); }), bench = c.b.map(function (r) { return one(r, true); });
     var rest = squad.filter(function (p) { return !used[p.id]; });
@@ -144,5 +165,5 @@
     return { starters: starters, bench: bench, rest: rest, form: c.form, state: c.st, confirmed: c.st === 'pre', line: line + ' \u00B7 ESPN', at: c.at, matched: starters.concat(bench).filter(function (x) { return x.id != null; }).length };
   }
 
-  window.PalLfcLineup = { get: load, refresh: refresh, resolve: resolve, onChange: function (f) { listeners.push(f); }, error: function () { return lastErr; }, norm: norm, posType: posType, icons: icons };
+  window.PalLfcLineup = { get: load, refresh: refresh, resolve: resolve, onChange: function (f) { listeners.push(f); }, error: function () { return lastErr; }, norm: norm, posType: posType, icons: icons, iconsHtml: iconsHtml };
 })();
