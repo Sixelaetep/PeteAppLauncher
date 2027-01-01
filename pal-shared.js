@@ -371,9 +371,19 @@ window.PalSync = (function () {
   // under the same table (e.g. Test & Issues' 'app_'/'issue_' prefixes),
   // scope this instance to one kind. record_key becomes prefix + id.
   // Create one table() instance per kind sharing the same tableName.
+  // 1.29.0 (OFFLINE-1): opt-in 'unsent' marks. table(name, { trackUnsent: true }) remembers the id of any record whose upsert failed for a
+  // reason other than an expired token (no signal, server error), in localStorage 'pal_unsent_v1' as { "table|prefix": { id: 1 } }, and pull()
+  // sends those records again when the cloud copy is not newer. Nothing else changes, and tables that do not opt in never read or write it.
+  const UNSENT_KEY = 'pal_unsent_v1';
+  function _unsentAll() { try { return JSON.parse(localStorage.getItem(UNSENT_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function _unsentSave(o) { try { var k = Object.keys(o).filter(function (t) { return Object.keys(o[t]).length; }); if (k.length) { var c = {}; k.forEach(function (t) { c[t] = o[t]; }); localStorage.setItem(UNSENT_KEY, JSON.stringify(c)); } else localStorage.removeItem(UNSENT_KEY); } catch (e) {} }
+  function _unsentMark(tk, id, on) { var o = _unsentAll(); o[tk] = o[tk] || {}; if (on) o[tk][id] = 1; else delete o[tk][id]; _unsentSave(o); }
+  function unsentCount() { var o = _unsentAll(), n = 0; Object.keys(o).forEach(function (t) { n += Object.keys(o[t]).length; }); return n; }
+
   function table(tableName, opts) {
     const prefix = (opts && opts.prefix) || '';
     const shared = !!(opts && opts.shared);   // v1.12 — see changelog
+    const trackUnsent = !!(opts && opts.trackUnsent);   // 1.29.0 (OFFLINE-1): opt-in. Remember records whose save failed to reach the server and send them again at the next pull (see _unsent below).
 
     // PATCH first (matches existing row for this user_id + record_key);
     // POST if nothing matched. Throws on failure so callers can log it.
@@ -403,10 +413,12 @@ window.PalSync = (function () {
             if (!post.ok) { const err = new Error('POST failed: ' + (await post.text())); err.status = post.status; throw err; }
           }
           _clearCutOff(tableName);
+          if (trackUnsent) _unsentMark(tableName + '|' + prefix, id, false);
         } else {
           const err = new Error('PATCH failed: ' + (await patch.text())); err.status = patch.status; throw err;
         }
       } catch (err) {
+        if (trackUnsent && !(err && err.status === 401) && !(err && err.status >= 400 && err.status < 500)) _unsentMark(tableName + '|' + prefix, id, true);   // 1.29.0: no signal or a server error
         if (err && err.status === 401) _queueForRetry(tableName, prefix, id, data, shared);
         else if (!(err && err.status)) _cutOff[tableName] = 1;   // 1.28.0: remember a network cut-off so a later success can clear its log line
         try { if (window.PalLog && !(err && err.status === 401)) window.PalLog.record('sync', 'push ' + tableName + ': ' + (err && err.status ? 'HTTP ' + err.status : String(err && err.message || err).slice(0, 60)), ''); } catch (x) {}   // 1.13.0: failure noted for the Device check; never changes what the app sees
@@ -511,6 +523,22 @@ window.PalSync = (function () {
       const localOnly = Object.values(localMap).filter(function (r) { return !cloudIds.has(r[idField]); });
       for (const r of localOnly) await upsert(r[idField], r);
 
+      // 1.29.0 (OFFLINE-1, opt-in): records whose last save did not reach the server are sent again, but only when the cloud copy is not newer
+      // than this device's copy, so a change made elsewhere is never overwritten. Tombstones travel the same way. The mark is cleared by upsert().
+      let resentCount = 0;
+      if (trackUnsent) {
+        const marks = (_unsentAll()[tableName + '|' + prefix]) || {};
+        const remoteById = {}; rows.forEach(function (row) { if (row.data && row.data[idField]) remoteById[row.data[idField]] = row.data; });
+        const mineById = {}; localRecords.forEach(function (r) { mineById[r[idField]] = r; });
+        for (const id of Object.keys(marks)) {
+          const mine = mineById[id], theirs = remoteById[id];
+          if (!mine) { _unsentMark(tableName + '|' + prefix, id, false); continue; }                 // nothing here any more
+          if (!theirs) continue;                                                                      // not in cloud: the missing-id push above sends it
+          if ((mine[updatedAtField] || '') <= (theirs[updatedAtField] || '')) { _unsentMark(tableName + '|' + prefix, id, false); continue; }   // cloud has it or is newer: the cloud copy wins
+          try { await upsert(id, mine); resentCount++; } catch (e) { /* stays marked, tried again next pull */ }
+        }
+      }
+
       // v1.11: a local tombstone that survived the merge above (meaning
       // the cloud hasn't echoed the delete back yet) but whose id DOES
       // already exist in cloud — so the localOnly push above skipped it,
@@ -541,7 +569,7 @@ window.PalSync = (function () {
       // push failed, and the cloud's still-live copy gets silently
       // re-adopted as legitimate on a later pull.
       const merged = Object.values(localMap);
-      return { merged: merged, pushedCount: localOnly.length, retriedDeleteCount: retriedDeleteCount, rows: allRows, skipped: false };
+      return { merged: merged, pushedCount: localOnly.length + resentCount, retriedDeleteCount: retriedDeleteCount, rows: allRows, skipped: false };
     }
 
     return { upsert: upsert, tombstone: tombstone, pull: pull };
@@ -638,6 +666,7 @@ window.PalSync = (function () {
     errorHint:        errorHint,
     flushRetryQueue:  flushRetryQueue,
     retryQueueLength: retryQueueLength,
+    unsentCount:      unsentCount,   // 1.29.0: records marked by table(..., { trackUnsent: true }) that have not reached the server
     trimIfLarge:      trimIfLarge,
     storageUsage:     storageUsage,   // v1.13 (TI-089)
     cacheSet:         cacheSet        // v1.13 (TI-089)
