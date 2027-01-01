@@ -1,4 +1,4 @@
-/* pal-lfc-lineup.js v1.04 (LFC-SUB-2: arrows drawn as SVG, coloured one full size, grey one smaller); v1.03 (LFC-SUB-1: substitution mark = red left arrow off / green right arrow on, with the minute and an injury plaster; cache VER 3); v1.02 (Fantasy v1.140, launcher v12.163: copies saved by 1.00 had no goals or cards and a finished match was never re-read, so the icons were missing; the cache is now versioned); v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
+/* pal-lfc-lineup.js v1.05 (LFC-SUB-3: subHtml exported for pal-match-subs.js); v1.04 (LFC-SUB-2: arrows drawn as SVG, coloured one full size, grey one smaller); v1.03 (LFC-SUB-1: substitution mark = red left arrow off / green right arrow on, with the minute and an injury plaster; cache VER 3); v1.02 (Fantasy v1.140, launcher v12.163: copies saved by 1.00 had no goals or cards and a finished match was never re-read, so the icons were missing; the cache is now versioned); v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
    One shared reader for the Fantasy app and the Home football box, so the team is the same on both.
    Source: site.api.espn.com (unofficial, no key, browser reads allowed). Per match it gives the starting eleven, the whole bench (unused substitutes too),
    the formation and who came on. Before a match the team sheet appears about an hour before kick-off, so the team is the confirmed one as soon as ESPN has it.
@@ -167,5 +167,5 @@
     return { starters: starters, bench: bench, rest: rest, form: c.form, state: c.st, confirmed: c.st === 'pre', line: line + ' \u00B7 ESPN', at: c.at, matched: starters.concat(bench).filter(function (x) { return x.id != null; }).length };
   }
 
-  window.PalLfcLineup = { get: load, refresh: refresh, resolve: resolve, onChange: function (f) { listeners.push(f); }, error: function () { return lastErr; }, norm: norm, posType: posType, icons: icons, iconsHtml: iconsHtml };
+  window.PalLfcLineup = { get: load, refresh: refresh, resolve: resolve, onChange: function (f) { listeners.push(f); }, error: function () { return lastErr; }, norm: norm, posType: posType, icons: icons, iconsHtml: iconsHtml, subHtml: subHtml };
 })();

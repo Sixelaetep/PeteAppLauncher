@@ -1,4 +1,4 @@
-/* pal-football.js v1.10 (launcher v12.166: the timeline key uses dots, not words); v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.11 (LFC-SUB-3: your squad's substituted-off / on marks on the FPL tab); v1.10 (launcher v12.166: the timeline key uses dots, not words); v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -103,6 +103,7 @@
     }
     return { g: g, a: a, y: y, r: r };
   }
+  function subMark(p) { try { var h = window.PalMatchSubs ? window.PalMatchSubs.html(p.n, p.tm) : ''; return h ? '<span class="fb-ev">' + h + '</span>' : ''; } catch (e) { return ''; } }   // v1.11 (LFC-SUB-3): off / on marks on your squad
   function evHtml(ev) {
     var t = '';
     if (ev.g) t += ev.g <= 4 ? '\u26BD'.repeat(ev.g) : '\u26BD' + ev.g;
@@ -132,7 +133,7 @@
       (o.pts != null && isFinite(o.pts) ? '<i class="fb-pt' + (o.pts < 0 ? ' neg' : '') + '">' + esc(o.pts) + '</i>' : '') +
       (p.cap ? '<i class="fb-cb">' + (p.cap === 1 ? 'C' : 'V') + '</i>' : '') + (a ? '<i class="fb-fl ' + a.lv + '">' + (a.lv === 'out' ? '+' : '!') + '</i>' : '') + '</span>' +
       '<span class="fb-n">' + esc(p.n) + '</span>' + (a ? '<span class="fb-a ' + a.lv + '">' + esc(avWord(a)) + '</span>' : '') +
-      (o.live ? chipHtml(p, o.cur) + (started ? evHtml(evOf(p)) : '') : (o.sub || '')) +
+      (o.live ? chipHtml(p, o.cur) + (started ? evHtml(evOf(p)) + subMark(p) : '') : (o.sub || '')) +
       (o.live && !started && Array.isArray(p.o) && p.o.length ? '<span class="fb-o">' + p.o.slice(0, 2).map(function (f) { return '<i class="d' + (f.d >= 1 && f.d <= 5 ? f.d : 3) + '">' + esc(f.n) + ' (' + (f.h ? 'H' : 'A') + ')</i>'; }).join('') + '</span>' : '') + '</span>';
   }
   function injPanel(title, list, none) {
@@ -370,7 +371,9 @@
     });
   }
   function liveNow() { var X = ffx(); return !!(X && X.fx && X.fx.some(function (f) { return f.started && !(f.finished || f.finished_provisional); })); }
-  function lineup() { try { if (window.PalLfcLineup && (S.tab === 'lfc')) window.PalLfcLineup.refresh(false); } catch (e) {} }
+  function subsRead() { try { if (window.PalMatchSubs && S.tab === 'fpl') window.PalMatchSubs.refresh(); } catch (e) {} }
+  try { if (window.PalMatchSubs) window.PalMatchSubs.onChange(function () { if (S.tab === 'fpl') render(true); }); } catch (e) {}
+  function lineup() { subsRead(); try { if (window.PalLfcLineup && (S.tab === 'lfc')) window.PalLfcLineup.refresh(false); } catch (e) {} }
   try { if (window.PalLfcLineup) window.PalLfcLineup.onChange(function () { if (S.tab === 'lfc') render(true); }); } catch (e) {}
   function load(force) {
     lineup();
