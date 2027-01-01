@@ -1561,6 +1561,7 @@ html.pal-rail-min .tab-btn{font-size:0;gap:0}html.pal-rail-min .tab-btn .ti svg{
 <script src="pal-lfc-lineup.js?v=1.05"></script>
 <script src="pal-lfc-cards.js?v=1.00"></script>
 <script>try { window.PalLfcCards && window.PalLfcCards.onChange(function () { if (typeof _lfcSec !== 'undefined' && _lfcSec === 'squad' && _lfcSub.squad === 'cards' && typeof ffLfcRender === 'function') ffLfcRender(); }); } catch (e) {}</script>
+<script src="pal-espn-scores.js?v=1.00"></script>
 <script src="pal-match-subs.js?v=1.00"></script>
 <script>try{PalRail.init({logo:'.nav-title',tile:'fantasy',mark:'.nav-logo',app:'fantasy',bottom:['.nav-actions .sync-chip','.tab-btn[data-tab="settings"]']});}catch(e){}</script>
 <!-- v1.99 (SUITE-21; B5 / R47): the launcher's Download All can now include the Liverpool database: exportLiverpoolBackup() runs the same export as Data status > Download backup and reports a failure instead of only showing a message. Liverpool messages name pal-shared.js (PAL_CONFIG) as the place the key lives; it moved from pal-config.js. No data, storage, sync or backup-format change. -->
@@ -2937,7 +2938,7 @@ function ffSet(k, v) {   // v1.67 (Suite WP1.4): user-data writes report a refus
   if (window.PalShared && PalShared.safeSet) return PalShared.safeSet(k, v, 'Fantasy Football');
   try { localStorage.setItem(k, v); return true; } catch (e) { return false; }
 }
-const FF_VERSION = '1.156';   // v1.155 (LFC-CARDS-3): Liverpool > Squad > Cards (all competitions, PL ban tracking).   // v1.154 (COLOURS-3b): the Liverpool entry in the left panel highlights red when selected.   // v1.153 (COLOURS-3): the app accent is FPL forest green (light #166534, dark #4CC97E), matching the launcher.
+const FF_VERSION = '1.157';   // v1.157 (ESPN-SCORES): when FPL refuses or sends an old copy, live scores (score, minute, full time) come from ESPN; points and player stats still from FPL.   // v1.155 (LFC-CARDS-3): Liverpool > Squad > Cards (all competitions, PL ban tracking).   // v1.154 (COLOURS-3b): the Liverpool entry in the left panel highlights red when selected.   // v1.153 (COLOURS-3): the app accent is FPL forest green (light #166534, dark #4CC97E), matching the launcher.
 var _ffDirty = 0, _ffAdviceStamp = -1, _ffAdviceAt = 0, _promptStamp = -2, _promptAdviceAt = 0;   // v1.147: _ffDirty counts changes to the team (transfers, lineup, settings); the prompt is reused while it and the analysis time are unchanged
 /* v1.134 (FF-063, Pete 31 Dec 2026): the launcher contract also carries total points, overall rank and the positions in the leagues you follow (summary.total, summary.rank, summary.lg), for the launcher's football box. Additive; no screen, data, storage or sync change. */
 /* v1.120 (FF-059): two days after the last match of the gameweek (and once FPL marks it finished) the Squad tab moves on to next week: the squad as set on the Next Week tab, its opponents, no points, a link to show the finished gameweek again (and back). Display only: no storage key, table, backup or export change; the launcher contract still carries this gameweek's squad as before. Also: the header badge read v1.118 since v1.119; it follows FF_VERSION again. */
@@ -6917,7 +6918,7 @@ function ffRefreshOpenDetail() {
 }
 // v1.79 (FF-046): when the live scores were last read, and whether the proxy sent its old cached copy (header x-pal-cache: stale, readable
 // only once pal-fpl-proxy v1.6 is deployed; until then stale is simply unknown and nothing is warned).
-let _ffScores = null, _ffLiveBusy = false;
+let _ffScores = null, _ffLiveBusy = false, _ffFxRaw = null;
 function ffNoteFixturesRead(res) {
   try {
     const h = res && res.headers ? res.headers.get('x-pal-cache') : null, age = Number(res && res.headers ? res.headers.get('x-pal-cache-age-ms') : NaN);
@@ -6935,6 +6936,7 @@ function ffScoresAsOfHtml() {
   if (!_ffScores) return '';
   const t = new Date(_ffScores.at - (_ffScores.stale ? _ffScores.ageMs : 0)), sameDay = t.toDateString() === new Date().toDateString();
   const when = (sameDay ? '' : t.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ') + t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (_ffScores.espn) return '<div class="gwm-asof">FPL is slow. Live scores from ESPN, read ' + new Date(_ffScores.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</div>';   // v1.157 (ESPN-SCORES)
   return (_ffScores.stale && _ffScores.ageMs > 10 * 60000 && ffScoresMayBeOld()) ? '<div class="gwm-asof warn">\u26A0 FPL is not responding. Scores are from ' + when + '</div>' : '<div class="gwm-asof">Scores read ' + when + '</div>';
 }
 async function ffLiveTick() {
@@ -6961,10 +6963,22 @@ async function ffLiveTickInner() {
     if (!livish) return;
     // v1.77 (FF-044): every 3 minutes the whole squad (points, bonus, auto-subs) is re-read instead of just the scores
     if (now - _ffLastFullRefresh >= FF_FULL_REFRESH_MS) { await loadSquad({ silent: true }); if (_ffLastFullRefresh >= now) return; }
-    const res = await fetch(FF_PROXY_URL + '/fixtures', { headers: proxyHeaders(true) });
-    if (!res.ok) return;
-    ffNoteFixturesRead(res);   // v1.79
-    const fixtures = await res.json();
+    // v1.157 (ESPN-SCORES): when FPL refuses or sends an old saved copy, the live scores (not points or player stats) come from ESPN
+    let fixtures = null, espnN = 0;
+    try {
+      const res = await fetch(FF_PROXY_URL + '/fixtures', { headers: proxyHeaders(true) });
+      if (res.ok) {
+        ffNoteFixturesRead(res);   // v1.79
+        fixtures = await res.json();
+        if (Array.isArray(fixtures)) _ffFxRaw = fixtures;
+        if (window.PalEspnScores && PalEspnScores.useFor(_ffScores && _ffScores.stale, _ffScores && _ffScores.ageMs)) { const r = await PalEspnScores.patch(fixtures, c.teams); fixtures = r.fx; espnN = r.n; }
+      }
+    } catch (e) {}
+    if (!Array.isArray(fixtures) && window.PalEspnScores && Array.isArray(_ffFxRaw)) {   // refused outright: the last fixtures read, brought up to date from ESPN
+      const r = await PalEspnScores.patch(_ffFxRaw, c.teams); if (r.n) { fixtures = r.fx; espnN = r.n; _ffScores = { at: Date.now(), stale: true, ageMs: 180000 }; }
+    }
+    if (!Array.isArray(fixtures)) return;
+    if (_ffScores) _ffScores.espn = espnN > 0;
     const teamsById = {}; (c.teams || []).forEach(t => { teamsById[t.id] = t; });
     const next = buildMatchStateByTeam(fixtures, teamsById, c.gwId);
     const nextFx = buildGwFixtures(fixtures, teamsById, c.gwId);
