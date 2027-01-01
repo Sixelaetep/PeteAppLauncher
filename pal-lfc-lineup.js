@@ -1,4 +1,4 @@
-/* pal-lfc-lineup.js v1.03 (LFC-SUB-1: substitution mark = red left arrow off / green right arrow on, with the minute and an injury plaster; cache VER 3); v1.02 (Fantasy v1.140, launcher v12.163: copies saved by 1.00 had no goals or cards and a finished match was never re-read, so the icons were missing; the cache is now versioned); v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
+/* pal-lfc-lineup.js v1.04 (LFC-SUB-2: arrows drawn as SVG, coloured one full size, grey one smaller); v1.03 (LFC-SUB-1: substitution mark = red left arrow off / green right arrow on, with the minute and an injury plaster; cache VER 3); v1.02 (Fantasy v1.140, launcher v12.163: copies saved by 1.00 had no goals or cards and a finished match was never re-read, so the icons were missing; the cache is now versioned); v1.01 (Fantasy v1.136, launcher v12.159: this match's goals, assists, cards and saves per player, .icons(p)); v1.00 (Fantasy v1.135, launcher v12.158): Liverpool's latest team from ESPN's public match feed, in every competition.
    One shared reader for the Fantasy app and the Home football box, so the team is the same on both.
    Source: site.api.espn.com (unofficial, no key, browser reads allowed). Per match it gives the starting eleven, the whole bench (unused substitutes too),
    the formation and who came on. Before a match the team sheet appears about an hour before kick-off, so the team is the confirmed one as soon as ESPN has it.
@@ -58,8 +58,10 @@
   function subHtml(p) {
     if (!p || !(p.off || p.on)) return '';
     var on = !!p.on, min = p.sm ? String(p.sm).replace(/[^0-9+\u2032'\u2019]/g, '') : '', grey = '#9aa0a6';
+    var tri = function (left, col, px) { return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 10 10" style="vertical-align:-1px;margin:0 1px" aria-hidden="true"><path d="' + (left ? 'M8 1 L8 9 L1.5 5 Z' : 'M2 1 L2 9 L8.5 5 Z') + '" fill="' + col + '"/></svg>'; };
+    // v1.04: drawn as SVG so both arrows are the same shape; the coloured one is full size, the grey one smaller.
     return '<span class="lfc-sub" title="' + (on ? 'Came on' : 'Subbed off') + (p.sm ? ' ' + String(p.sm).replace(/[^0-9+\'\u2032]/g, '') : '') + (p.inj ? ' (injury)' : '') + '" style="white-space:nowrap">'
-      + '<span style="color:' + (on ? grey : '#d93025') + '">\u25C0\uFE0E</span><span style="color:' + (on ? '#1e9e4a' : grey) + '">\u25B6\uFE0E</span>'
+      + (on ? tri(true, grey, 8) + tri(false, '#1e9e4a', 12) : tri(true, '#d93025', 12) + tri(false, grey, 8))
       + (min ? '<span style="font-size:.85em">' + min + '</span>' : '') + (p.inj ? '\uD83E\uDE79' : '') + '</span>';
   }
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
