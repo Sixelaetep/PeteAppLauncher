@@ -1,4 +1,4 @@
-/* pal-football.js v1.12 (LFC-CARDS: season cards and a one-yellow-from-a-ban chip on the LFC team); v1.11 (LFC-SUB-3: your squad's substituted-off / on marks on the FPL tab); v1.10 (launcher v12.166: the timeline key uses dots, not words); v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.13 (PITCH-MATCH: the Home pitch and bench laid out as the FPL app's); v1.12 (LFC-CARDS: season cards and a one-yellow-from-a-ban chip on the LFC team); v1.11 (LFC-SUB-3: your squad's substituted-off / on marks on the FPL tab); v1.10 (launcher v12.166: the timeline key uses dots, not words); v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -44,15 +44,20 @@
       '.fb-cap{display:flex;justify-content:space-between;font:600 12px var(--f);color:var(--ink2);margin:0 0 6px}.fb-cap>span:first-child{min-width:0;flex:1;padding-right:8px}',
       '.fb-oth{display:flex;flex-wrap:wrap;gap:4px 10px;font:500 11px var(--f)}.fb-oth span{white-space:nowrap}.fb-oth b{font-weight:700}',
       '.fb-asof{font:500 10.5px var(--f);color:var(--ink3);margin:4px 0}.fb-asof.warn{color:var(--am)}',
-      '.fb-pitch{--pitch:#2F7A4F;--pitch2:#35865A;position:relative;border-radius:14px;padding:12px 2px 8px;display:flex;flex-direction:column;gap:12px;background:repeating-linear-gradient(180deg,var(--pitch) 0,var(--pitch) 12.5%,var(--pitch2) 12.5%,var(--pitch2) 25%)}',
+      '.fb-pitch{--pitch:#2F7A4F;--pitch2:#35865A;--chalk:rgba(255,255,255,.55);position:relative;overflow:hidden;border-radius:22px;border:1px solid var(--sep);padding:20px 4px 14px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-height:340px;background:repeating-linear-gradient(180deg,var(--pitch) 0,var(--pitch) 12.5%,var(--pitch2) 12.5%,var(--pitch2) 25%)}',
+      '.fb-pitch:before{content:"";position:absolute;inset:10px;border:1.6px solid var(--chalk);border-radius:6px;pointer-events:none}',
+      '.fb-pitch .pl-box{position:absolute;top:10px;left:27%;right:27%;height:15%;border:1.6px solid var(--chalk);pointer-events:none}.fb-pitch .pl-six{position:absolute;top:10px;left:40%;right:40%;height:6%;border:1.6px solid var(--chalk);pointer-events:none}',
+      '.fb-pitch .pl-arc{position:absolute;bottom:10px;left:50%;width:20%;max-width:90px;aspect-ratio:2/1;transform:translateX(-50%);border:1.6px solid var(--chalk);border-bottom:none;border-radius:200px 200px 0 0;pointer-events:none}',
+      '.fb-pitch .fb-row{position:relative;z-index:1}@media (min-width:1100px){.fb-pitch{min-height:520px;padding-top:28px}}',
       '.fb-pitch.red{--pitch:#A3182D;--pitch2:#B01C33}',
+      '.fb-pbench{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}.fb-pbench.s3{grid-template-columns:repeat(3,minmax(0,1fr))}.fb-pb{background:var(--surface);border:1px dashed var(--border);border-radius:16px;padding:8px 2px;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}.fb-pbt{font:700 11px var(--f);color:var(--ink3);letter-spacing:.04em}.fb-pb .fb-p{max-width:none;color:var(--ink)}.fb-pb .fb-n{background:transparent;box-shadow:none}',
       '.fb-row{display:flex;justify-content:space-around;align-items:flex-start;position:relative}',
       '.fb-p{flex:1 1 0;min-width:0;max-width:92px;display:flex;flex-direction:column;align-items:center;text-align:center;color:#fff}',
-      '.fb-sw{position:relative;line-height:0}.fb-sh{width:34px;height:31px;display:block}.fb-sh .b{stroke:rgba(0,0,0,.3);stroke-width:1.2}.fb-sh .c{fill:none;stroke-width:1.6}.fb-sh text{font:800 11px var(--f);text-anchor:middle}',
+      '.fb-sw{position:relative;line-height:0}.fb-sh{width:40px;height:37px;display:block}.fb-sh .b{stroke:rgba(0,0,0,.3);stroke-width:1.2}.fb-sh .c{fill:none;stroke-width:1.6}.fb-sh text{font:800 11px var(--f);text-anchor:middle}',
       '.fb-pt{position:absolute;top:-5px;right:-10px;min-width:18px;padding:0 4px;border-radius:9px;background:#fff;color:#111;font:700 11px/16px var(--f);text-align:center;border:1px solid rgba(0,0,0,.25);line-height:16px}.fb-pt.neg{color:#c0261b}',
       '.fb-cb{position:absolute;top:-5px;left:-9px;width:16px;height:16px;border-radius:50%;background:#111;color:#fff;font:700 9px/16px var(--f);text-align:center}',
       '.fb-fl{position:absolute;left:-8px;bottom:-2px;width:15px;height:15px;border-radius:50%;color:#fff;font:700 11px/15px var(--f);text-align:center;background:#E5483D}.fb-fl.doubt{background:#D9941A}',
-      '.fb-n{margin-top:3px;max-width:100%;padding:0 3px;border-radius:5px;background:rgba(0,0,0,.35);font:600 11px/15px var(--f);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.fb-n{margin-top:4px;max-width:100%;padding:3px 5px;border-radius:9px;background:var(--surface);color:var(--ink);box-shadow:0 1px 0 rgba(0,0,0,.25);font:700 12px/1.25 var(--f);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:56px;box-sizing:border-box}',
       '.fb-a{margin-top:2px;padding:0 5px;border-radius:7px;font:600 9.5px/14px var(--f);background:rgba(255,106,94,.3);color:#fff}.fb-a.doubt{background:rgba(255,190,70,.35)}',
       '.fb-m{margin-top:2px;max-width:100%;padding:0 4px;border-radius:5px;background:rgba(0,0,0,.28);font:600 9.5px/14px var(--f);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.fb-m.live{background:rgba(255,106,94,.35);color:#FFE27A}.fb-m.good{color:#A8F5C4}.fb-m.bad{color:#FFC1BA}',
@@ -124,6 +129,13 @@
   function avOf(p, ov) { var a = (ov && ov.lfc && ov.lfc.p && ov.lfc.p[p.id] ? ov.lfc.p[p.id].a : p.a); return a && (a.lv === 'out' || a.lv === 'doubt') ? a : null; }
   function avWord(a) { var w = String(a.w == null ? (a.lv === 'out' ? 'Out' : 'Doubt') : a.w).slice(0, 12); return w + (a.c != null && a.lv === 'doubt' && w.indexOf('%') < 0 ? ' ' + a.c + '%' : ''); }
   var SHIRT = 'M14 3 3 9l4 10 5-2v24h24V17l5 2 4-10L34 3c-1 5-5 7-10 7S15 8 14 3z';
+  // v1.13 (PITCH-MATCH, Pete 1 Jan 2027): the pitch and bench are laid out exactly as in the FPL app (chalk markings, tall pitch, plate names, dashed bench cells). Keep the two in step: any pitch change goes in both.
+  var POSS = { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+  function pitchOpen(red) { return '<div class="fb-pitch' + (red ? ' red' : '') + '"><i class="pl-box"></i><i class="pl-six"></i><i class="pl-arc"></i>'; }
+  function benchStrip(players, fn) {
+    var n = 0;
+    return '<div class="fb-pbench' + (players.length === 3 ? ' s3' : '') + '">' + players.map(function (p) { var tag = p.t === 1 ? 'GK' : String(++n); return '<div class="fb-pb"><span class="fb-pbt">' + tag + ' \u00B7 ' + (POSS[p.t] || '') + '</span>' + fn(p) + '</div>'; }).join('') + '</div>';
+  }
   function plate(p, o) {
     o = o || {}; var a = o.av !== undefined ? o.av : avOf(p), b = hex(p.b, '#888888');
     var started = (function () { var m = matchOf(p); return !!(m && m.st > 0); })();
@@ -164,9 +176,9 @@
     var d = sel.d, cur = sel.cur, rows = { 1: [], 2: [], 3: [], 4: [] };
     d.starters.forEach(function (p) { if (rows[p.t]) rows[p.t].push(p); });
     var form = [2, 3, 4].map(function (t) { return rows[t].length; }).join('-');
-    var main = '<div class="fb-cap"><span>' + (cur ? '\u26BD GW' + esc(d.gw) + (d.fin === 1 ? ' \u00B7 final' : ' \u00B7 this week') : '\uD83D\uDD12 Locked in \u00B7 GW' + esc(d.gw)) + '</span><span>' + esc(form) + '</span></div>' + asOf() + '<div class="fb-pitch">';
+    var main = '<div class="fb-cap"><span>' + (cur ? '\u26BD GW' + esc(d.gw) + (d.fin === 1 ? ' \u00B7 final' : ' \u00B7 this week') : '\uD83D\uDD12 Locked in \u00B7 GW' + esc(d.gw)) + '</span><span>' + esc(form) + '</span></div>' + asOf() + pitchOpen(false);
     [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); }).join('') + '</div>'; });
-    main += '</div><div class="fb-pitch" style="margin-top:8px;padding:8px 2px"><div class="fb-bl" style="text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.8)">Bench</div><div class="fb-row">' + d.bench.map(function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); }).join('') + '</div></div>';
+    main += '</div>' + benchStrip(d.bench, function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); });
     main += '<div class="fb-legend">\u26BD goal \u00B7 A assist \u00B7 \uD83D\uDFE8 yellow \u00B7 \uD83D\uDFE5 red \u00B7 red + out \u00B7 amber ! doubtful \u00B7 C captain, V vice \u00B7 red score = match on now</div>';
     // left: points and leagues, then injured
     var side = '';
@@ -262,11 +274,11 @@
       return cards + ((window.PalLfcLineup && (p.ev || p.on || p.off)) ? '<span class="fb-m" title="This match" style="letter-spacing:1px">' + (window.PalLfcLineup.iconsHtml ? window.PalLfcLineup.iconsHtml(p) : esc(window.PalLfcLineup.icons(p))) + '</span>' : '') + (k.length && !useLu ? '<span class="fb-m" title="Season">' + esc(k[0] || 0) + ' pts</span><span class="fb-m" title="Season">' + esc(s2) + '</span>' : '');
     };
     var pl = function (p) { var q = pf(p); return plate(q, { av: flagged(p), sub: sub(p) }); };
-    var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(line) + '</span><span>' + esc(form) + '</span></div><div class="fb-pitch red">';
+    var main = '<div class="fb-cap"><span><img src="icons/lfc-crest.svg" alt="" style="height:16px;vertical-align:-3px;margin-right:5px" onerror="this.style.display=\'none\'">' + esc(line) + '</span><span>' + esc(form) + '</span></div>' + pitchOpen(true);
     [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(pl).join('') + '</div>'; });
     main += '</div>';
     var subs = bench.filter(function (p) { return !flagged(p); });
-    if (subs.length) main += '<div class="fb-pitch red" style="margin-top:8px;padding:8px 2px"><div class="fb-bl" style="text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.8)">Substitutes</div><div class="fb-row">' + subs.map(pl).join('') + '</div></div>';
+    if (subs.length) main += benchStrip(subs, pl);
     main += '<div class="fb-legend">' + (useLu ? 'Icons are this match: \u26BD goal, \uD83C\uDD70\uFE0F assist, \uD83D\uDFE8 yellow, \uD83D\uDFE5 red, \uD83E\uDDE4 saves, \uD83D\uDD3B off, \uD83D\uDD3C on.' : 'Numbers under each name are the season: points, then G goals, A assists, CS clean sheets.') + '</div>';
     var t0 = new Date(live ? live.fetchedAt : Number(l.at) || 0);
     if (isFinite(t0.getTime()) && t0.getTime() > 0) main += '<div class="fb-asof">Stats and injury flags as of ' + (t0.toDateString() === new Date().toDateString() ? '' : t0.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ') + t0.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</div>';
@@ -388,5 +400,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.10' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.13' };
 })();
