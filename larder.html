@@ -8,7 +8,7 @@
 <script>
 (function(){try{if(localStorage.getItem('pal_theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
 </script>
-<title>Food v2.63</title>
+<title>Food v2.64</title>
 <!--
   Larder v1.40 (LAR-049, 20 Dec 2026): Today layout fixes: recipe names get the width (buttons wrap below when tight), long buttons wrap inside their box, smaller gaps.
   Larder v1.39 (LAR-048, 20 Dec 2026): stock form: title, Save buttons and Close stay at the top (sticky); clearer sections; pack size beside amount; Names recipes use and More fold away.
@@ -362,7 +362,7 @@ nav.tabs button.on{background:var(--accf)!important;color:#fff!important}
 
 'use strict';
 var VIEWS = {};
-var PAL_APP_VERSION = '2.63';
+var PAL_APP_VERSION = '2.64';
 try { document.getElementById('hdrV').textContent = 'v' + PAL_APP_VERSION; } catch (e) {}
 try { window.PalShared && PalShared.app && PalShared.app.register({ id: 'larder', name: 'Larder', version: PAL_APP_VERSION }); } catch (e) {}
 
@@ -703,6 +703,7 @@ function load() {
 }
 try { if (window.PalStore) PalStore.onWriteFail = function () { try { if (window.PalShared && PalShared.writeFailure) PalShared.writeFailure('Larder', new Error('QuotaExceededError')); } catch (e) {} }; } catch (e) {}
 function save() {
+  if (window._larNoPersist || window._larBooting) return;   /* v2.64 (OFFLINE-3): still loading, or started without the saved copy: nothing is written over it */
   var body = JSON.stringify({ v: 2, t: Date.now(), recs: store.recs, pending: store.pending, base: store.base });
   try {
     if (window.PalStore) {
@@ -3395,12 +3396,37 @@ try {
 (function () {
   var started = false;
   var go = function () {
-    if (started) return; started = true;
+    if (started) return; started = true; try { var o0 = document.getElementById('larStoreWait'); if (o0) o0.remove(); } catch (e) {} window._larBooting = false;
     load(); booted = true; render();
     try { if (window.PalStore && PalStore.idb && hadLegacy && chosenRaw) PalStore.setItem(KEY, chosenRaw, { now: true, drop: true }); } catch (e) {}   /* v2.36: move the old localStorage copy across; removed once the database confirms */
     if (wantPull) { wantPull = false; pull(); }
   };
-  if (window.PalStore && !PalStore.isReady()) { PalStore.onReady(go); setTimeout(go, 1500); } else go();
+  /* v2.64 (OFFLINE-3): never start from an empty copy. The old rule gave up after 1.5 s and started with nothing when the on-device store was slow to open (as happened in Gym on a phone
+     with no signal); a save made then could replace the fuller stored copy. Now Food waits for the store. After 10 s a button offers 'Start from the cloud copy': nothing is then written
+     to this device, edits go straight to the cloud, and a banner says an edit that cannot be sent is lost when Food is closed. Unsent edits already in the slow store stay there and are
+     re-sent on the next normal start under the same rules. The dog food deduction and the shopping line only run after the first cloud pull (afterSync), which waits for 'booted'. */
+  if (window.PalStore && !PalStore.isReady()) {
+    window._larBooting = true;
+    var ov = null;
+    var showWait = function () {
+      if (started) return;
+      ov = document.createElement('div'); ov.id = 'larStoreWait';
+      ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:var(--bg,#1B1814);color:var(--text,#f3ede2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:15px system-ui,sans-serif';
+      ov.innerHTML = '<div>Opening your saved Food data\u2026</div>';
+      document.body.appendChild(ov);
+      setTimeout(function () {
+        if (started || !ov) return;
+        ov.innerHTML = '<div>Your saved data on this device is slow to open.</div><div style="opacity:.7;font-size:13px">Wait a little longer, or start from the cloud copy (needs signal). Changes go straight to the cloud, and a change that cannot be sent is lost when you close Food.</div><button id="larStoreSkip" style="padding:10px 16px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font-size:15px">Start from the cloud copy</button>';
+        var b = document.getElementById('larStoreSkip');
+        if (b) b.onclick = function () { window._larNoPersist = true; go(); try { var w = document.createElement('div'); w.id = 'larNoPersistBar'; w.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;background:#b45309;color:#fff;padding:8px;text-align:center;font:13px system-ui'; w.textContent = 'Started from the cloud copy. Changes are not saved on this device: one that cannot be sent is lost when you close Food.'; document.body.appendChild(w); } catch (e) {} };
+      }, 10000);
+    };
+    PalStore.onReady(function () {
+      if (started && window._larNoPersist) { try { var w = document.getElementById('larNoPersistBar'); if (w) w.textContent = 'Your saved data is now available. Close and reopen Food to use it (changes made in this session that were not sent are lost).'; } catch (e) {} }
+      else go();
+    });
+    if (document.body) showWait(); else document.addEventListener('DOMContentLoaded', showWait);
+  } else go();
 })();
 
 </script>

@@ -396,6 +396,7 @@ window.PalSync = (function () {
     function _clearCutOff(t) { if (!_cutOff[t]) return; delete _cutOff[t]; try { if (window.PalLog && window.PalLog.resolve) window.PalLog.resolve('sync', 'push ' + t + ': '); } catch (x) {} }   // 1.28.0
     async function upsert(id, data) {
       if (!hasSession()) return;
+      if (trackUnsent) _unsentMark(tableName + '|' + prefix, id, true);   // 1.30.0: marked BEFORE sending, so an app closed mid-send still re-sends it next time; cleared on success
       const recordKey = prefix + id;
       const row = { user_id: _userId, record_key: recordKey, data: data, updated_at: new Date().toISOString() };
       // Shared: match by record_key only (either user's row) and never
@@ -418,7 +419,7 @@ window.PalSync = (function () {
           const err = new Error('PATCH failed: ' + (await patch.text())); err.status = patch.status; throw err;
         }
       } catch (err) {
-        if (trackUnsent && !(err && err.status === 401) && !(err && err.status >= 400 && err.status < 500)) _unsentMark(tableName + '|' + prefix, id, true);   // 1.29.0: no signal or a server error
+        if (trackUnsent && err && err.status >= 400 && err.status < 500) _unsentMark(tableName + '|' + prefix, id, false);   // 1.30.0: a 4xx (expired token is re-queued separately) is not retried by this mark; no signal or a 5xx keeps the mark
         if (err && err.status === 401) _queueForRetry(tableName, prefix, id, data, shared);
         else if (!(err && err.status)) _cutOff[tableName] = 1;   // 1.28.0: remember a network cut-off so a later success can clear its log line
         try { if (window.PalLog && !(err && err.status === 401)) window.PalLog.record('sync', 'push ' + tableName + ': ' + (err && err.status ? 'HTTP ' + err.status : String(err && err.message || err).slice(0, 60)), ''); } catch (x) {}   // 1.13.0: failure noted for the Device check; never changes what the app sees
