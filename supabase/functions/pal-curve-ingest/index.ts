@@ -1,9 +1,9 @@
-// pal-curve-ingest (v1.5): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts (payments out and money in), and matches cleared-payment lists.
+// pal-curve-ingest (v1.6): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts (payments out and money in), and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
 import { isClearedText, parseClearedList, matchCleared, clearId, buildClearRecord, addDays as addDaysC } from './clearlist.ts';
-import { isNationwideText, parseNationwide, dueCandidates, matchPayment, matchId, buildMatchRecord, buildOtherRecord, ignoreKey, addDays, WINDOW_BACK } from './nwide.ts';
+import { isNationwideText, parseNationwide, dueCandidates, matchPayment, matchId, buildMatchRecord, buildOtherRecord, ignoreKey, isKnownPayer, addDays, WINDOW_BACK } from './nwide.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -97,16 +97,20 @@ async function nationwide(title: string, subtitle: string, body: string) {
       rec = buildOtherRecord(id, date, n, now);
       info = { status: 'review', kind: 'other' };
     } else {
-      const [recurring, txs, overrides, aliases] = await Promise.all([
+      const [recurring, txs, overrides, aliases, knownPayers] = await Promise.all([
         q('billsrecur_'),
         q('billstx_', `&or=(data->>date.gte.${since},data->>schedDate.gte.${since},data->>cleared.eq.false)`),
         q('billsoverride_'),
         q('billsalias_'),
+        n.dir === 'in' ? q('billsin_') : Promise.resolve([]),
       ]);
       const m = matchPayment(n.amount!, n.payee!, dueCandidates(date, recurring, txs, overrides, n.dir || 'out'), aliases);
       const id = await matchId(date, n.amount!, n.payee!, now, n.dir || 'out');
       rec = buildMatchRecord(id, date, { amount: n.amount!, payee: n.payee!, account: n.account, dir: n.dir }, m, now);
-      info = { status: 'matched', dir: n.dir || 'out', confidence: m.confidence, reason: m.reason, bill: m.pick?.name, amount: n.amount };
+      // v1.6: money in from a payer already added before, with no expected income that fits at all, is added as income by the app on its next sync.
+      const auto = n.dir === 'in' && m.confidence === 'review' && !m.pick && isKnownPayer(n.payee!, knownPayers);
+      if (auto) { rec.data.addAs = 'income'; rec.data.confidence = 'exact'; rec.data.reason = 'known payer, added as income'; }
+      info = { status: 'matched', dir: n.dir || 'out', confidence: m.confidence, reason: auto ? 'known payer, added as income' : m.reason, bill: m.pick?.name, amount: n.amount, addAs: auto ? 'income' : undefined };
     }
     // Insert only if new: a repeat alert, or a match On Budget has already handled, is never overwritten.
     const out = await rest(`${T}?on_conflict=user_id,record_key`, {

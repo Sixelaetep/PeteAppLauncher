@@ -1,6 +1,6 @@
 // Tests for the Nationwide matching logic: node --experimental-strip-types tools/test-nwide.mjs
 import assert from 'node:assert/strict';
-import { ignoreKey, parseNationwide, dueCandidates, matchPayment, isNationwideText, genOccurrences, shiftWeekend } from '../supabase/functions/pal-curve-ingest/nwide.ts';
+import { isKnownPayer, ignoreKey, parseNationwide, dueCandidates, matchPayment, isNationwideText, genOccurrences, shiftWeekend } from '../supabase/functions/pal-curve-ingest/nwide.ts';
 let n = 0; const t = (name, f) => { f(); n++; console.log('ok', name); };
 const R = (id, name, amount, anchor, extra = {}) => ({ id, name, type: 'outgoing', amount, frequency: 'monthly', anchorDate: anchor, ...extra });
 const recurring = [R('a', 'Apple One', 24.95, '2026-07-26'), R('g', 'Google', 1.79, '2026-07-21'), R('e', 'EON - Elec & Gas', 161.69, '2026-08-01'),
@@ -111,5 +111,13 @@ t('v1.5 income matches expected pay exactly, else review', () => {
   assert.equal(matchPayment(502, 'PETER SHELLARD & Alexis S', c, []).confidence, 'exact');
   assert.equal(matchPayment(500, 'PETER SHELLARD & Alexis S', c, []).confidence, 'review');
   assert.equal(matchPayment(502, 'X', [], []).pick, null);
+});
+t('v1.6 known payer', () => {
+  const known = [{ id: 'petershellardalexiss', payee: 'PETER SHELLARD & Alexis S' }];
+  assert.equal(isKnownPayer('PETER SHELLARD & Alexis S', known), true);
+  assert.equal(isKnownPayer('peter shellard & alexis s', known), true);
+  assert.equal(isKnownPayer('SOMEONE ELSE', known), false);
+  assert.equal(isKnownPayer('PETER SHELLARD & Alexis S', [{ ...known[0], _deleted: true }]), false);
+  assert.equal(isKnownPayer('', known), false);
 });
 console.log(n + ' tests passed');

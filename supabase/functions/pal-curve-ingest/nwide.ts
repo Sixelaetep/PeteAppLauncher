@@ -181,3 +181,9 @@ export function buildOtherRecord(id: string, date: string, p: NParsed, now: Date
             ignoreKey: ignoreKey({ text: p.text }), pick: null, candidates: [], created_at: iso, updated_at: iso, _ts: now.getTime() },
   };
 }
+
+// v1.6: a payer whose income Pete has added before (billsin_* records: { id, payee }) is added automatically next time when no expected income matches.
+export function isKnownPayer(payee: string, known: { id?: string; payee?: string; _deleted?: boolean }[]): boolean {
+  const k = norm(payee); if (!k) return false;
+  return known.some(r => r && !r._deleted && (norm(r.id || '') === k || norm(r.payee || '') === k));
+}
