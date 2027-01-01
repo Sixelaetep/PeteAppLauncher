@@ -1,4 +1,4 @@
-/* pal-football.js v1.14 (PITCH-MATCH-2: each player's name, flags, match chip, icons and points sit in one plate box as in the FPL app; captain badge top right); v1.13 (PITCH-MATCH: the Home pitch and bench laid out as the FPL app's); v1.12 (LFC-CARDS: season cards and a one-yellow-from-a-ban chip on the LFC team); v1.11 (LFC-SUB-3: your squad's substituted-off / on marks on the FPL tab); v1.10 (launcher v12.166: the timeline key uses dots, not words); v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
+/* pal-football.js v1.16 (LFC-CARDS-2: Cards panel on the LFC tab, all competitions, PL ban tracking); v1.15 (FPL-NEXT: once the gameweek is done the FPL pitch shows the coming gameweek's opponents, not the finished scores); v1.14 (PITCH-MATCH-2: each player's name, flags, match chip, icons and points sit in one plate box as in the FPL app; captain badge top right); v1.13 (PITCH-MATCH: the Home pitch and bench laid out as the FPL app's); v1.12 (LFC-CARDS: season cards and a one-yellow-from-a-ban chip on the LFC team); v1.11 (LFC-SUB-3: your squad's substituted-off / on marks on the FPL tab); v1.10 (launcher v12.166: the timeline key uses dots, not words); v1.09 (launcher v12.165: LFC fixtures & table shows every competition and a tappable season timeline, from summary.lfc.mt); v1.08 (launcher v12.164: the FPL-not-responding note only while a match is live or has kicked off); v1.07 (launcher v12.162: 'FPL not responding' only when the saved copy is over 10 minutes old); v1.06 (launcher v12.161: a tap on the LFC tabs opens the FPL app on its Liverpool tab, LFC fixtures & table on Matches); v1.05 (launcher v12.160: the LFC team shows match icons only, season numbers dropped when the line-up comes from ESPN); v1.04 (launcher v12.159: this match's goals, assists, cards, saves and subs as icons on the LFC team; the 'FPL not responding' note shows the real age of the saved copy); v1.03 (launcher v12.158: the LFC tab team is the latest line-up from ESPN with the source shown at the top, injured and other squad players on the left); v1.02 (launcher v12.154: club badges from the Premier League badge set (resources.premierleague.com, hidden if they cannot load), the team shown beside players in FPL fixtures, the Liverpool crest on the LFC tabs); v1.01 (launcher v12.153; v1.00 was launcher v12.152, FOOTBALL-1, Pete 31 Dec 2026). v1.01: a tap anywhere in the box (not the tabs) opens the FPL app.
    The Home football box: one box, four tabs: FPL (pitch, bench, injured list), FPL fixtures, LFC (team, injured list), LFC fixtures and league table.
    Display only. Reads: the Fantasy app's launcher contract (PalContract 'fantasy': summary.current / locked / lfc, via the launcher's pxFfExt, pxFfCardSquad,
    pxFfLfc), the launcher's own FPL feed (pxFeedRead) and the fixtures read (FFX / ffxLoad from pal-fpl-proxy). Writes nothing except the chosen tab
@@ -68,6 +68,7 @@
       '.fb-bench{margin-top:10px;background:rgba(0,0,0,.22);border-radius:10px;padding:8px 2px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}.fb-bench.s3{grid-template-columns:repeat(3,minmax(0,1fr))}',
       '.fb-bench .fb-p{max-width:none}.fb-bl{grid-column:1/-1;text-align:center;font:600 10px var(--f);color:rgba(255,255,255,.75);margin-bottom:2px}',
       '.fb-bd{width:auto;vertical-align:middle;margin:0 4px}.fb-fx .h .fb-bd{margin:0 0 0 4px}.fb-tabs .fb-bd{margin:0 4px 0 0;vertical-align:-3px}.fb-pl{display:block}.fb-note{font:400 12px/1.45 var(--f);color:var(--ink3);padding:6px 2px}',
+      '.fb-cc{display:inline-block;margin-right:8px;white-space:nowrap}.fb-cc i{font-style:normal;color:var(--ink3);font-weight:600}.fb-tag.ok{background:var(--surface2);color:var(--ink2)}',
       '.fb-legend{font-size:10.5px;color:var(--ink3);margin-top:6px;line-height:1.5}',
       '.fb-tl{display:flex;align-items:flex-start;gap:8px;margin:2px 0}.fb-tlb{flex:0 0 38px;font:700 10px var(--f);letter-spacing:.04em;color:var(--ink2);padding-top:6px}.fb-tld{display:flex;flex-wrap:wrap;min-width:0}',
       '.fb-dot{width:22px;height:22px;padding:0;border:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}.fb-dot:before{content:"";width:10px;height:10px;border-radius:50%;box-sizing:border-box;background:var(--ink3)}',
@@ -139,15 +140,41 @@
   }
   function plate(p, o) {
     o = o || {}; var a = o.av !== undefined ? o.av : avOf(p), b = hex(p.b, '#888888');
-    var started = (function () { var m = matchOf(p); return !!(m && m.st > 0); })();
+    var started = !o.next && (function () { var m = matchOf(p); return !!(m && m.st > 0); })();   // v1.15: o.next = the squad is for the coming gameweek, so the finished one's scores are not shown
     return '<span class="fb-p" title="' + esc(p.n + (p.tm ? ' (' + p.tm + ')' : '') + (a ? ' - ' + avWord(a) + (a.t ? ' - ' + a.t : '') : '')) + '"><span class="fb-sw">' +
       '<svg class="fb-sh" viewBox="0 0 48 44" aria-hidden="true"><path class="b" d="' + SHIRT + '" fill="' + b + '"/><path class="c" d="M19 3c1 4 3 6 5 6s4-2 5-6" stroke="' + hex(p.c, '#ffffff') + '"/>' +
       (p.tm ? '<text x="24" y="29" fill="' + lum(b) + '">' + esc(String(p.tm).slice(0, 3).toUpperCase()) + '</text>' : '') + '</svg>' +
       (p.cap ? '<i class="fb-cb">' + (p.cap === 1 ? 'C' : 'V') + '</i>' : '') + (a ? '<i class="fb-fl ' + a.lv + '">' + (a.lv === 'out' ? '+' : '!') + '</i>' : '') + '</span>' +
       '<span class="fb-pq"><span class="fb-n">' + esc(p.n) + '</span>' + (a ? '<span class="fb-a ' + a.lv + '">' + esc(avWord(a)) + '</span>' : '') +
-      (o.live ? chipHtml(p, o.cur) + (started ? evHtml(evOf(p)) + subMark(p) : '') : (o.sub || '')) +
+      (o.live ? (o.next ? '' : chipHtml(p, o.cur)) + (started ? evHtml(evOf(p)) + subMark(p) : '') : (o.sub || '')) +
       (o.pts != null && isFinite(o.pts) ? '<span class="fb-ptl' + (o.pts < 0 ? ' neg' : '') + '">' + esc(o.pts) + ' pts</span>' : '') +
       (o.live && !started && Array.isArray(p.o) && p.o.length ? '<span class="fb-o">' + p.o.slice(0, 2).map(function (f) { return '<i class="d' + (f.d >= 1 && f.d <= 5 ? f.d : 3) + '">' + esc(f.n) + ' (' + (f.h ? 'H' : 'A') + ')</i>'; }).join('') + '</span>' : '') + '</span></span>';
+  }
+  // v1.16 (LFC-CARDS-2): the Cards panel on the LFC tab. Premier League bans: 5 yellows before game 19, 10 before game 32, 15 before game 37; other competitions are shown as counts only.
+  var CNAME = { PL: 'PL', LC: 'League Cup', FA: 'FA Cup', UCL: 'Europe', UEL: 'Europe', UECL: 'Europe' };
+  function cardsPanel(allP, mt) {
+    var CC = window.PalLfcCards, tot = {}; try { if (CC) tot = CC.forSquad(allP.map(function (p) { return { id: p.id, n: p.n, fn: p.fn || '' }; })); } catch (e) {}
+    var played = 0; (mt || []).forEach(function (m) { if (m[1] === 'PL' && m[7] === 1) played++; });
+    var rows = [], clean = 0;
+    allP.forEach(function (p) {
+      var t = tot[p.id] ? JSON.parse(JSON.stringify(tot[p.id])) : {};
+      if (!t.PL && Array.isArray(p.c) && (p.c[0] || p.c[1])) t.PL = [p.c[0] || 0, p.c[1] || 0];   // before ESPN has answered, the FPL league totals stand in
+      var keys = Object.keys(t), any = keys.some(function (k) { return t[k][0] || t[k][1]; });
+      if (!any) { clean++; return; }
+      var y = t.PL ? t.PL[0] : 0, target = [[5, 19], [10, 32], [15, 37]].filter(function (w) { return played < w[1] && y < w[0]; }).map(function (w) { return w[0]; })[0] || 0, toBan = target ? target - y : null;   // the first ban limit still open that he has not reached
+      var sus = p.a && p.a.lv === 'out' && /suspen|ban/i.test(String(p.a.t || p.a.w || ''));
+      rows.push({ p: p, t: t, y: y, toBan: toBan, target: target, sus: sus, all: keys.reduce(function (n, k) { return n + t[k][0]; }, 0) });
+    });
+    rows.sort(function (a, b) { return (b.sus ? 1 : 0) - (a.sus ? 1 : 0) || (a.toBan == null ? 99 : a.toBan) - (b.toBan == null ? 99 : b.toBan) || b.all - a.all || String(a.p.n).localeCompare(String(b.p.n)); });
+    var ord = ['PL', 'LC', 'FA', 'UCL', 'UEL', 'UECL'];
+    var h = '<div class="fb-inj"><h4>Cards \u00B7 ' + rows.length + '</h4>';
+    h += rows.length ? rows.map(function (r) {
+      var parts = ord.filter(function (k) { return r.t[k]; }).map(function (k) { var a = r.t[k]; return '<span class="fb-cc"><i>' + esc(CNAME[k]) + '</i> ' + (a[0] ? '\uD83D\uDFE8' + a[0] : '') + (a[0] && a[1] ? ' ' : '') + (a[1] ? '\uD83D\uDFE5' + a[1] : '') + '</span>'; }).join('');
+      var tag = r.sus ? '<span class="fb-tag">Suspended</span>' : r.toBan === 1 ? '<span class="fb-tag doubt">1 yellow from ban</span>' : r.toBan ? '<span class="fb-tag ok">' + r.toBan + ' to ban</span>' : '';
+      return '<div class="r"><b>' + esc(r.p.n) + '</b>' + tag + '<small>' + parts + '</small></div>';
+    }).join('') : '<div class="fb-note">No cards yet this season.</div>';
+    h += '<div class="fb-note">' + (clean ? clean + ' players clean. ' : '') + 'Premier League bans at 5 yellows before game 19, 10 before 32, 15 before 37 (' + played + ' played). Cup and European cards are counts only.</div></div>';
+    return h;
   }
   function injPanel(title, list, none) {
     var h = '<div class="fb-inj"><h4>' + esc(title) + (list.length ? ' \u00B7 ' + list.length : '') + '</h4>';
@@ -178,8 +205,8 @@
     d.starters.forEach(function (p) { if (rows[p.t]) rows[p.t].push(p); });
     var form = [2, 3, 4].map(function (t) { return rows[t].length; }).join('-');
     var main = '<div class="fb-cap"><span>' + (cur ? '\u26BD GW' + esc(d.gw) + (d.fin === 1 ? ' \u00B7 final' : ' \u00B7 this week') : '\uD83D\uDD12 Locked in \u00B7 GW' + esc(d.gw)) + '</span><span>' + esc(form) + '</span></div>' + asOf() + pitchOpen(false);
-    [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); }).join('') + '</div>'; });
-    main += '</div>' + benchStrip(d.bench, function (p) { return plate(p, { live: true, cur: cur, pts: cur ? p.pt : null }); });
+    [1, 2, 3, 4].forEach(function (t) { if (rows[t].length) main += '<div class="fb-row">' + rows[t].map(function (p) { return plate(p, { live: true, cur: cur, next: !cur, pts: cur ? p.pt : null }); }).join('') + '</div>'; });
+    main += '</div>' + benchStrip(d.bench, function (p) { return plate(p, { live: true, cur: cur, next: !cur, pts: cur ? p.pt : null }); });
     main += '<div class="fb-legend">\u26BD goal \u00B7 A assist \u00B7 \uD83D\uDFE8 yellow \u00B7 \uD83D\uDFE5 red \u00B7 red + out \u00B7 amber ! doubtful \u00B7 C captain, V vice \u00B7 red score = match on now</div>';
     // left: points and leagues, then injured
     var side = '';
@@ -288,7 +315,7 @@
     else inj = injList(allP, live);
     var oth = rest.filter(function (p) { return !flagged(p); }).sort(function (a, b) { return (a.t || 0) - (b.t || 0) || String(a.n).localeCompare(String(b.n)); });
     var othHtml = oth.length ? '<div class="fb-inj"><h4>Other squad players \u00B7 ' + oth.length + '</h4><div class="fb-oth">' + oth.map(function (p) { return '<span><b>' + esc(p.n) + '</b> ' + (['', 'GK', 'DEF', 'MID', 'FWD'][p.t] || '') + '</span>'; }).join('') + '</div></div>' : '';
-    return withWrap(injPanel('Liverpool injured / doubtful', inj, 'No injuries or doubts reported for Liverpool.') + othHtml, main);
+    return withWrap(injPanel('Liverpool injured / doubtful', inj, 'No injuries or doubts reported for Liverpool.') + cardsPanel(allP, l.mt) + othHtml, main);
   }
 
   /* ---------- tab: LFC fixtures and table ---------- */
@@ -387,8 +414,9 @@
   function liveNow() { var X = ffx(); return !!(X && X.fx && X.fx.some(function (f) { return f.started && !(f.finished || f.finished_provisional); })); }
   function subsRead() { try { if (window.PalMatchSubs && S.tab === 'fpl') window.PalMatchSubs.refresh(); } catch (e) {} }
   try { if (window.PalMatchSubs) window.PalMatchSubs.onChange(function () { if (S.tab === 'fpl') render(true); }); } catch (e) {}
-  function lineup() { subsRead(); try { if (window.PalLfcLineup && (S.tab === 'lfc')) window.PalLfcLineup.refresh(false); } catch (e) {} }
+  function lineup() { subsRead(); try { if (window.PalLfcLineup && (S.tab === 'lfc')) window.PalLfcLineup.refresh(false); } catch (e) {} try { if (window.PalLfcCards && (S.tab === 'lfc')) window.PalLfcCards.refresh(false); } catch (e) {} }
   try { if (window.PalLfcLineup) window.PalLfcLineup.onChange(function () { if (S.tab === 'lfc') render(true); }); } catch (e) {}
+  try { if (window.PalLfcCards) window.PalLfcCards.onChange(function () { if (S.tab === 'lfc') render(true); }); } catch (e) {}
   function load(force) {
     lineup();
     var X = ffx(); if (!X || typeof ffxLoad !== 'function' || document.hidden) return;
@@ -401,5 +429,5 @@
     S.timer = setInterval(function () { if (document.hidden) return; var el = S.el || document.getElementById('fbBox'); if (!el || el.offsetParent === null) return; load(false); render(false); }, 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { load(false); render(false); } });
   }
-  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.14' };
+  window.PalFootball = { render: function () { try { start(); render(false); load(false); } catch (e) {} }, version: '1.16' };
 })();
