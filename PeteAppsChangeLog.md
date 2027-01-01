@@ -1294,6 +1294,7 @@ Combined bundle of `pal-config.js` + `pal-sync.js` + `pal-utils.js`, concatenate
 ### TRAINS-10 — offline Tickets page gets its own tickets: trains-tickets.html v1.01, pal-trains-ticket v1.1 (Pete, 1 Jan 2027)
 - Found by the coordinator: a page added to the iPhone Home Screen has its own storage, separate from Safari and the launcher (see WebKit bug 181849), so the v1.00 Tickets page could not see tickets saved by the Trains app.
 - The Tickets page now works alone: first visit from its Home Screen icon asks once for the ticket key (kept in that page's own storage), then with a signal it lists and downloads the tickets itself into its own cache and shows them offline. It also re-checks each time it is opened with a signal and drops expired ones.
+- FIX (Pete's first Shortcut test, "Save Failed"): the ticket image was stored but writing its row failed because the database's empty 201 reply was parsed as JSON (log: Unexpected end of JSON input). Function v1.2 reads the reply safely.
 - `pal-trains-ticket` v1.1 adds read-only GET (`?list=1`, `?id=<id>`) with the same key header and CORS limited to https://sixelaetep.github.io. No database change.
 - Trains v1.08 and the launcher are unchanged (the in-app ticket buttons keep working inside the launcher). Stage 1: headless browser with the service calls mocked: key setup, list and both images downloaded, cold open offline showing the tickets at natural size. Not tested: real function, iPhone Home Screen.
 

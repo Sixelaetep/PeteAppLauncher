@@ -1,4 +1,4 @@
-// pal-trains-ticket (v1.1, TRAINS-10): saves a train ticket screenshot sent by an iOS Shortcut for the Trains app (POST), and lets the offline Tickets page read them (GET ?list=1 and GET ?id=<ticket id>, same key header, CORS for the site only).
+// pal-trains-ticket (v1.2, TRAINS-10): saves a train ticket screenshot sent by an iOS Shortcut for the Trains app (POST), and lets the offline Tickets page read them (GET ?list=1 and GET ?id=<ticket id>, same key header, CORS for the site only).
 // Secrets: uses the same CURVE_INGEST_KEY and CURVE_USER_ID as the Curve function, or TRAINS_TICKET_KEY / TRAINS_TICKET_USER_ID if set.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. Deployed with verify_jwt off (the key header is the lock).
 // POST the image bytes as the body. Headers: x-curve-key, x-ticket-dir (Outward or Return), x-ticket-date (travel date), Content-Type image/jpeg or image/png.
@@ -17,7 +17,7 @@ function safeEq(a: string, b: string) { if (!a || !b || a.length !== b.length) r
 async function rest(path: string, init?: RequestInit) {
   const res = await fetch(`${URL_}/rest/v1/${path}`, { ...init, headers: { ...H, 'Content-Type': 'application/json', ...(init?.headers || {}) } });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-  return res.status === 204 ? null : await res.json();
+  const t = await res.text(); return t ? JSON.parse(t) : null;   // an upsert answers 201 with an empty body
 }
 /** remove tickets whose travel date has passed (file and row) */
 async function sweep(today: string) {
