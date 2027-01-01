@@ -3,7 +3,7 @@
 // (unpaid recurring occurrences and uncleared planned rows) and saved as a `billsmatch_*` record.
 // On Budget marks exact matches paid itself and shows the rest in a review box.
 
-export interface NParsed { status: 'ok' | 'other' | 'ignored' | 'unrecognised'; reason?: string; amount?: number; payee?: string; account?: string; text?: string }
+export interface NParsed { status: 'ok' | 'other' | 'ignored' | 'unrecognised'; dir?: 'in' | 'out'; reason?: string; amount?: number; payee?: string; account?: string; text?: string }
 
 export const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const cents = (n: number) => Math.round(Number(n) * 100);
@@ -31,6 +31,13 @@ export function parseNationwide(title = '', subtitle = '', body = '', billsAccou
     const amount = Math.round(parseFloat(d[1].replace(/,/g, '')) * 100) / 100;
     const payee = d[2].trim();
     if (isFinite(amount) && amount > 0 && payee) return { status: 'ok', amount, payee, account: acc[1], text };
+  }
+  // v1.5: money coming in: "Payment into your account PETER SHELLARD & Alexis S has just paid £502.00 into your account ending 9500"
+  const inc = text.match(/(?:payment into your account\s+)?(.+?)\s+has just paid\s+£\s*([\d,]+(?:\.\d{1,2})?)\s+into your account/i);
+  if (inc && acc) {
+    const amount = Math.round(parseFloat(inc[2].replace(/,/g, '')) * 100) / 100;
+    const payee = inc[1].trim();
+    if (isFinite(amount) && amount > 0 && payee) return { status: 'ok', dir: 'in', amount, payee, account: acc[1], text };
   }
   return { status: 'other', reason: 'other alert', account: acc ? acc[1] : '', text };
 }
@@ -95,12 +102,13 @@ export function shiftWeekend(s: string, mode?: string): string {
 export const WINDOW_BACK = 60, WINDOW_FWD = 5;
 
 // Everything still due that a payment could settle: unpaid recurring occurrences and uncleared planned rows.
-// Income and transfer bills (e.g. the tied card pay-off) are left out; those are only ever matched by hand.
-export function dueCandidates(today: string, recurring: Recur[], txs: Tx[], overrides: Ov[]): Cand[] {
+// v1.5: dir 'out' (default) leaves income out, dir 'in' keeps only income. Transfers (e.g. the tied card pay-off) are always left out; those are only ever matched by hand.
+export function dueCandidates(today: string, recurring: Recur[], txs: Tx[], overrides: Ov[], dir: 'in' | 'out' = 'out'): Cand[] {
+  const wantIncome = dir === 'in';
   const from = addDays(today, -WINDOW_BACK), to = addDays(today, WINDOW_FWD + 7), out: Cand[] = [];
   const live = txs.filter(t => !t._deleted);
   for (const it of recurring) {
-    if (it._deleted || it.active === false || it.type === 'income' || it.xfer) continue;
+    if (it._deleted || it.active === false || (it.type === 'income') !== wantIncome || it.xfer) continue;
     for (const raw of genOccurrences(it, from, to)) {
       if (live.some(t => t.recurringId === it.id && t.schedDate === raw)) continue;
       const ov = overrides.find(o => !o._deleted && o.recurringId === it.id && o.schedDate === raw);
@@ -110,7 +118,7 @@ export function dueCandidates(today: string, recurring: Recur[], txs: Tx[], over
     }
   }
   for (const t of live) {
-    if (t.cleared !== false || t.type === 'income' || t.xfer || t.recurringId) continue;
+    if (t.cleared !== false || (t.type === 'income') !== wantIncome || t.xfer || t.recurringId) continue;
     const date = t.date || '';
     if (date < from || date > addDays(today, WINDOW_FWD)) continue;
     out.push({ kind: 'adhoc', txId: t.id, name: t.name || 'Planned', amount: Number(t.amount), date });
@@ -149,18 +157,18 @@ export function matchPayment(amount: number, payee: string, cands: Cand[], alias
   return { confidence: 'review', reason: 'no due bill matches', pick: null, candidates: [] };
 }
 
-export async function matchId(date: string, amount: number, payee: string, now: Date): Promise<string> {
+export async function matchId(date: string, amount: number, payee: string, now: Date, dir: 'in' | 'out' = 'out'): Promise<string> {
   const bucket = Math.floor(now.getTime() / 600000); // same alert within 10 minutes = same record
-  const data = new TextEncoder().encode(['nw', date, cents(amount), norm(payee), bucket].join('|'));
+  const data = new TextEncoder().encode((dir === 'in' ? ['nw', 'in', date, cents(amount), norm(payee), bucket] : ['nw', date, cents(amount), norm(payee), bucket]).join('|'));
   const h = new Uint8Array(await crypto.subtle.digest('SHA-1', data));
   return 'nm' + Array.from(h).slice(0, 7).map(b => b.toString(36).padStart(2, '0')).join('').slice(0, 12);
 }
 
-export function buildMatchRecord(id: string, date: string, p: { amount: number; payee: string; account?: string }, m: MatchResult, now: Date) {
+export function buildMatchRecord(id: string, date: string, p: { amount: number; payee: string; account?: string; dir?: 'in' | 'out' }, m: MatchResult, now: Date) {
   const iso = now.toISOString();
   return {
     record_key: `billsmatch_${id}`,
-    data: { id, status: 'pending', confidence: m.confidence, reason: m.reason, date, amount: p.amount, payee: p.payee, account: p.account || '', ignoreKey: ignoreKey({ payee: p.payee }),
+    data: { id, status: 'pending', confidence: m.confidence, reason: m.reason, ...(p.dir === 'in' ? { dir: 'in' } : {}), date, amount: p.amount, payee: p.payee, account: p.account || '', ignoreKey: ignoreKey({ payee: p.payee }),
             pick: m.pick, candidates: m.candidates.slice(0, 6), created_at: iso, updated_at: iso, _ts: now.getTime() },
   };
 }

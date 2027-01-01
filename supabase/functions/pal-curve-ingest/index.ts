@@ -1,4 +1,4 @@
-// pal-curve-ingest (v1.4.6): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts, and matches cleared-payment lists.
+// pal-curve-ingest (v1.5): adds a Curve card payment to On Budget, reconciles Nationwide bills alerts (payments out and money in), and matches cleared-payment lists.
 // Called by an iOS Shortcut (Curve notification trigger). Secrets: CURVE_INGEST_KEY, CURVE_USER_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. See supabase/CHANGELOG.md.
 import { parseNotification, matchLabel, historyCategory, cycleKeyForDate, londonDate, dedupeId, buildRecord } from './logic.ts';
@@ -103,10 +103,10 @@ async function nationwide(title: string, subtitle: string, body: string) {
         q('billsoverride_'),
         q('billsalias_'),
       ]);
-      const m = matchPayment(n.amount!, n.payee!, dueCandidates(date, recurring, txs, overrides), aliases);
-      const id = await matchId(date, n.amount!, n.payee!, now);
-      rec = buildMatchRecord(id, date, { amount: n.amount!, payee: n.payee!, account: n.account }, m, now);
-      info = { status: 'matched', confidence: m.confidence, reason: m.reason, bill: m.pick?.name, amount: n.amount };
+      const m = matchPayment(n.amount!, n.payee!, dueCandidates(date, recurring, txs, overrides, n.dir || 'out'), aliases);
+      const id = await matchId(date, n.amount!, n.payee!, now, n.dir || 'out');
+      rec = buildMatchRecord(id, date, { amount: n.amount!, payee: n.payee!, account: n.account, dir: n.dir }, m, now);
+      info = { status: 'matched', dir: n.dir || 'out', confidence: m.confidence, reason: m.reason, bill: m.pick?.name, amount: n.amount };
     }
     // Insert only if new: a repeat alert, or a match On Budget has already handled, is never overwritten.
     const out = await rest(`${T}?on_conflict=user_id,record_key`, {

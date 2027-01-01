@@ -92,4 +92,24 @@ t('v1.2 Direct Debit wording is a payment and matches exactly', () => {
   const m2 = matchPayment(p2.amount, p2.payee, c, []); assert.equal(m2.confidence, 'exact'); assert.equal(m2.pick.name, 'EE Pete/Lex Sim');
   assert.equal(parseNationwide('', '', 'Payment from your account £5.00 has been returned to X on your account ending 9500').status, 'other');
 });
+t('v1.5 money in is read as income', () => {
+  const p = parseNationwide('Payment into your account', '', 'PETER SHELLARD & Alexis S has just paid £502.00 into your account ending 9500');
+  assert.equal(p.status, 'ok'); assert.equal(p.dir, 'in'); assert.equal(p.amount, 502); assert.equal(p.payee, 'PETER SHELLARD & Alexis S');
+  const q = parseNationwide('', '', 'Payment into your account PETER SHELLARD & Alexis S has just paid £1,502.50 into your account ending 9500');
+  assert.equal(q.dir, 'in'); assert.equal(q.amount, 1502.5); assert.equal(q.payee, 'PETER SHELLARD & Alexis S');
+  assert.equal(parseNationwide('', '', 'X has just paid £5.00 into your account ending 1234').status, 'ignored');
+});
+t('v1.5 income candidates: income only, spend excludes income', () => {
+  const inc = dueCandidates('2026-12-30', recurring, [], [], 'in');
+  assert.ok(inc.length && inc.every(c => c.recurringId === 'inc'));
+  assert.ok(!dueCandidates('2026-12-30', recurring, [], []).some(c => c.recurringId === 'inc'));
+  const adhoc = dueCandidates('2027-01-01', [], [{ id: 'i1', type: 'income', cleared: false, date: '2027-01-01', name: 'Refund', amount: 502 }, { id: 'o1', type: 'outgoing', cleared: false, date: '2027-01-01', name: 'Bill', amount: 502 }], [], 'in');
+  assert.deepEqual(adhoc.map(c => c.txId), ['i1']);
+});
+t('v1.5 income matches expected pay exactly, else review', () => {
+  const c = dueCandidates('2027-01-01', [], [{ id: 'i1', type: 'income', cleared: false, date: '2027-01-01', name: 'Refund', amount: 502 }], [], 'in');
+  assert.equal(matchPayment(502, 'PETER SHELLARD & Alexis S', c, []).confidence, 'exact');
+  assert.equal(matchPayment(500, 'PETER SHELLARD & Alexis S', c, []).confidence, 'review');
+  assert.equal(matchPayment(502, 'X', [], []).pick, null);
+});
 console.log(n + ' tests passed');
