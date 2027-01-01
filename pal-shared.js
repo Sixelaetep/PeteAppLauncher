@@ -1876,8 +1876,8 @@ window.PalShared = (function () {
   var ICONS = {
     budget: ['#0F9D76', '<circle cx="12" cy="12" r="9"/><path d="M15 8.2A3 3 0 0 0 9 9.2V17M7 17h10M7 12.5h6.5"/>'],
     larder: ['#EA580C', '<path d="M7 3h10v3H7z"/><path d="M6 6h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/><path d="M9 11h6M9 15h4"/>'],
-    gym: ['#8DB600', '<path d="M6.5 7v10M17.5 7v10M3.5 10v4M20.5 10v4M6.5 12h11"/>'],
-    fantasy: ['#D91E9C', '<circle cx="12" cy="12" r="9"/><path d="M12 8.2l3.4 2.5-1.3 4h-4.2l-1.3-4z"/><path d="M12 3v5.2M15.4 10.7l4.8-1.6M14.1 14.7l3 4M9.9 14.7l-3 4M8.6 10.7l-4.8-1.6"/>'],
+    gym: ['#A6D100', '<path d="M6.5 7v10M17.5 7v10M3.5 10v4M20.5 10v4M6.5 12h11"/>'],
+    fantasy: ['#166534', '<circle cx="12" cy="12" r="9"/><path d="M12 8.2l3.4 2.5-1.3 4h-4.2l-1.3-4z"/><path d="M12 3v5.2M15.4 10.7l4.8-1.6M14.1 14.7l3 4M9.9 14.7l-3 4M8.6 10.7l-4.8-1.6"/>'],
     reading: ['#A855F7', '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M8 7h8"/>'],
     screen: ['#F472B6', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>'],
     petecal: ['#4338CA', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
