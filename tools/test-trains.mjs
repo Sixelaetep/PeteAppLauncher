@@ -18,4 +18,5 @@ t('destination not calling at the station gives no arrival', () => assert.equal(
 t('lateBy across midnight', () => { assert.equal(lateBy('23:58', '00:03'), 5); assert.equal(lateBy('10:00', '09:59'), 0); });
 t('empty and odd boards', () => { assert.deepEqual(normalise(null, 'GQL'), []); assert.deepEqual(normalise({}, 'GQL'), []); assert.deepEqual(normalise({ trainServices: [{ std: '' }] }, 'GQL'), []); });
 t('station codes', () => { assert.equal(cleanCrs(' hyn '), 'HYN'); assert.equal(cleanCrs('HYND'), ''); assert.equal(cleanCrs('12A'), ''); assert.equal(cleanCrs(undefined), ''); });
+t('calling points list', () => { assert.equal(s[0].calls.length, 2); assert.deepEqual(s[0].calls[1], { n: '', crs: 'GQL', st: '17:58', exp: '17:58', cancelled: false }); assert.equal(s[1].calls[0].exp, '18:18'); assert.equal(s[2].calls[0].cancelled, true); assert.equal(s[2].calls[0].exp, 'Cancelled'); });
 console.log(n + ' tests passed');

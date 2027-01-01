@@ -1,7 +1,8 @@
 // pal-trains logic (TRAINS-1, 1 Jan 2027): turns a Rail Delivery Group Live Departure Board answer (GetDepBoardWithDetails shape:
 // trainServices[{ std, etd, platform, destination[{locationName,via,crs}], operator, isCancelled, cancelReason, delayReason, serviceID,
 // subsequentCallingPoints[{callingPoint[{locationName,crs,st,et}]}] }]) into the small shape the Trains app uses. No Deno calls here, so it can be tested in Node.
-export type Svc = { id: string; sched: string; exp: string; plat: string; dest: string; cancelled: boolean; late: number; operator: string; reason: string; arr: { sched: string; exp: string } | null };
+export type Svc = { id: string; sched: string; exp: string; plat: string; dest: string; cancelled: boolean; late: number; operator: string; reason: string; arr: { sched: string; exp: string } | null; calls: Call[] };
+export type Call = { n: string; crs: string; st: string; exp: string; cancelled: boolean };
 const hm = /^\d{1,2}:\d{2}$/;
 function mins(t: string): number | null { const m = /^(\d{1,2}):(\d{2})$/.exec(t); return m ? +m[1] * 60 + +m[2] : null; }
 export function lateBy(sched: string, exp: string): number {
@@ -18,14 +19,15 @@ export function normalise(board: any, to: string): Svc[] {
     const late = cancelled ? 0 : lateBy(sched, exp);
     const d = (s.destination || s.Destination || [])[0] || {};
     const dest = String(d.locationName || '') + (d.via ? ' ' + String(d.via) : '');
-    let arr: Svc['arr'] = null;
+    let arr: Svc['arr'] = null; const calls: Call[] = [];
     for (const grp of (s.subsequentCallingPoints || [])) for (const cp of (grp.callingPoint || [])) {
+      { const st0 = String(cp.st || ''), et0 = String(cp.et || ''); if (hm.test(st0)) calls.push({ n: String(cp.locationName || ''), crs: String(cp.crs || '').toUpperCase(), st: st0, exp: /cancel/i.test(et0) ? 'Cancelled' : hm.test(et0) ? et0 : st0, cancelled: /cancel/i.test(et0) }); }
       if (!arr && String(cp.crs || '').toUpperCase() === want) {
         const st = String(cp.st || ''), et = String(cp.et || '');
         arr = { sched: st, exp: hm.test(et) ? et : st };
       }
     }
-    return { id: String(s.serviceID || (sched + '-' + want)), sched, exp, plat: s.platform == null ? '' : String(s.platform), dest: dest.trim(), cancelled, late, operator: String(s.operator || ''), reason: String(cancelled ? (s.cancelReason || '') : (s.delayReason || '')), arr: cancelled ? null : arr };
+    return { id: String(s.serviceID || (sched + '-' + want)), sched, exp, plat: s.platform == null ? '' : String(s.platform), dest: dest.trim(), cancelled, late, operator: String(s.operator || ''), reason: String(cancelled ? (s.cancelReason || '') : (s.delayReason || '')), arr: cancelled ? null : arr, calls };
   }).filter((s) => hm.test(s.sched));
 }
 export function cleanCrs(v: unknown): string { const s = String(v || '').trim().toUpperCase(); return /^[A-Z]{3}$/.test(s) ? s : ''; }
