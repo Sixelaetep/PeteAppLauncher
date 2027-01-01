@@ -1291,6 +1291,12 @@ Combined bundle of `pal-config.js` + `pal-sync.js` + `pal-utils.js`, concatenate
 - **Tested (Stage 1):** scripted browser run on the real page with seeded device data: plan draws every room, a room opens its places, things and a nested place (drawer > folder) are added, search finds the nested thing with its full path, Show on plan lights the room, dragging a room in Edit plan saves its new position; no script errors. Not tested: live Supabase sync between two devices, phone layout, launcher hand-over between Food and Inventory inside the launcher frame.
 - **Known limits / later:** a hierarchy browse-and-search section (Pete asked for it as a later phase); no photos; kitchen to be mapped by Pete; Inventory not on a Home dash card.
 
+### TRAINS-10 — offline Tickets page gets its own tickets: trains-tickets.html v1.01, pal-trains-ticket v1.1 (Pete, 1 Jan 2027)
+- Found by the coordinator: a page added to the iPhone Home Screen has its own storage, separate from Safari and the launcher (see WebKit bug 181849), so the v1.00 Tickets page could not see tickets saved by the Trains app.
+- The Tickets page now works alone: first visit from its Home Screen icon asks once for the ticket key (kept in that page's own storage), then with a signal it lists and downloads the tickets itself into its own cache and shows them offline. It also re-checks each time it is opened with a signal and drops expired ones.
+- `pal-trains-ticket` v1.1 adds read-only GET (`?list=1`, `?id=<id>`) with the same key header and CORS limited to https://sixelaetep.github.io. No database change.
+- Trains v1.08 and the launcher are unchanged (the in-app ticket buttons keep working inside the launcher). Stage 1: headless browser with the service calls mocked: key setup, list and both images downloaded, cold open offline showing the tickets at natural size. Not tested: real function, iPhone Home Screen.
+
 ### TRAINS-9 — train tickets and the ScotRail button: Trains v1.08, Launcher v12.191, new trains-tickets.html v1.00 (Pete, 1 Jan 2027)
 - Pete: open the ScotRail app from a found train; screenshot the activated Outward and Return tickets via a Shortcut (like the money clearing), a quick button to see them, kept on the phone for offline use, removed after the travel date, on free Supabase.
 - **Database (migration 040, rollback 041; RUN 1 Jan 2027):** private storage bucket `trains-tickets` (8 MB, JPEG/PNG/WebP) with own-folder select and delete policies. Ticket details are rows in `pal_trains` (`ticket_<id>`: dir out/ret, travelDate, path, created).

@@ -1,4 +1,4 @@
-// pal-trains-ticket (v1.0, TRAINS-9): saves a train ticket screenshot sent by an iOS Shortcut for the Trains app.
+// pal-trains-ticket (v1.1, TRAINS-10): saves a train ticket screenshot sent by an iOS Shortcut for the Trains app (POST), and lets the offline Tickets page read them (GET ?list=1 and GET ?id=<ticket id>, same key header, CORS for the site only).
 // Secrets: uses the same CURVE_INGEST_KEY and CURVE_USER_ID as the Curve function, or TRAINS_TICKET_KEY / TRAINS_TICKET_USER_ID if set.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. Deployed with verify_jwt off (the key header is the lock).
 // POST the image bytes as the body. Headers: x-curve-key, x-ticket-dir (Outward or Return), x-ticket-date (travel date), Content-Type image/jpeg or image/png.
@@ -11,7 +11,8 @@ const USER = Deno.env.get('TRAINS_TICKET_USER_ID') || Deno.env.get('CURVE_USER_I
 const BUCKET = 'trains-tickets', T = 'pal_trains', MAX = 8 * 1024 * 1024;
 const H = { apikey: SRK, Authorization: `Bearer ${SRK}` };
 
-const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
+const CORS = { 'Access-Control-Allow-Origin': 'https://sixelaetep.github.io', 'Access-Control-Allow-Headers': 'x-curve-key, content-type, x-ticket-dir, x-ticket-date', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Vary': 'Origin' };
+const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
 function safeEq(a: string, b: string) { if (!a || !b || a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
 async function rest(path: string, init?: RequestInit) {
   const res = await fetch(`${URL_}/rest/v1/${path}`, { ...init, headers: { ...H, 'Content-Type': 'application/json', ...(init?.headers || {}) } });
@@ -30,10 +31,27 @@ async function sweep(today: string) {
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== 'POST') return json({ status: 'error', error: 'POST only' }, 405);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (req.method !== 'POST' && req.method !== 'GET') return json({ status: 'error', error: 'POST or GET only' }, 405);
   const k = req.headers.get('x-curve-key') || '';
   if (!USER || !KEYS.some((x) => safeEq(k, x))) return json({ status: 'error', error: 'unauthorised' }, 401);
   const now = new Date(), today = londonDay(now);
+  if (req.method === 'GET') {   // the offline Tickets page: list what is still valid, or fetch one image
+    try {
+      const q = new URL(req.url).searchParams, id = q.get('id');
+      if (id) {
+        if (!/^[A-Za-z0-9_-]+$/.test(id)) return json({ status: 'error', error: 'bad id' }, 400);
+        const r = await rest(`${T}?user_id=eq.${USER}&record_key=eq.ticket_${id}&select=data`) as { data: Record<string, unknown> }[];
+        const d = r[0]?.data; if (!d || d._deleted || isExpired(String(d.travelDate || ''), today)) return json({ status: 'error', error: 'not found' }, 404);
+        const f = await fetch(`${URL_}/storage/v1/object/${BUCKET}/${d.path}`, { headers: H });
+        if (!f.ok) return json({ status: 'error', error: 'file missing' }, 404);
+        return new Response(f.body, { status: 200, headers: { 'Content-Type': String(d.type || 'image/jpeg'), 'Cache-Control': 'private, no-store', ...CORS } });
+      }
+      const rows = await rest(`${T}?user_id=eq.${USER}&record_key=like.ticket_*&select=data`) as { data: Record<string, unknown> }[];
+      const list = rows.map((r) => r.data).filter((d) => d && !d._deleted && !isExpired(String(d.travelDate || ''), today)).map((d) => ({ id: d.id, dir: d.dir, travelDate: d.travelDate, created: d.created }));
+      return json({ status: 'ok', today, tickets: list });
+    } catch (e) { console.error('ticket read failed', String(e)); return json({ status: 'error', error: 'read failed' }, 500); }
+  }
   const dir = parseDir(req.headers.get('x-ticket-dir'));
   if (!dir) return json({ status: 'error', error: 'x-ticket-dir must be Outward or Return' }, 400);
   const date = parseDate(req.headers.get('x-ticket-date')) || today;
