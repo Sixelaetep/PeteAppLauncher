@@ -35,6 +35,17 @@ else
   cmp -s versions.json /tmp/versions.expected || say "versions.json is out of date (run tools/make-versions.sh and commit it)"
 fi
 
+# 4b. Version text shown on screen (for example >v3.168< beside the app name) must equal the page title's version.
+#     A missed label made Read and Media look like an old build on 2 Jan 2027. (The launcher sets its own at run time.)
+for f in *.html; do
+  [ "$f" = index.html ] && continue
+  tv=$(grep -o -m1 "<title>[^<]*" "$f" | grep -o "v[0-9][0-9.]*" | head -1 | tr -d v)
+  [ -z "$tv" ] && continue
+  grep -o ">[[:space:]]*v[0-9][0-9]*\.[0-9][0-9]*[[:space:]]*\(<\|·\|&middot;\)" "$f" | grep -o "[0-9][0-9.]*" | sort -u | while read -r sv; do
+    [ "$sv" = "$tv" ] || echo "CHECK FAILED: $f shows v$sv on screen but its title is v$tv"
+  done
+done | grep . && fail=1
+
 # 5. No conflict markers in any shipped file.
 grep -l '^<<<<<<< \|^>>>>>>> ' *.html *.js 2>/dev/null | while read -r f; do echo "CHECK FAILED: conflict markers in $f"; done | grep . && fail=1
 
