@@ -1,4 +1,4 @@
-/* gym-health.js 1.03 (HEALTH-4, 2 Jan 2027: the Shortcut name is a setting, default Send_Daily_Health_Data; Send now opens like Gym's weight link and Trains' app link, target=_blank). 1.01 (HEALTH-3, 2 Jan 2027: stacked sleep-stage bars with tap detail, gym-day dots, Today block, #health link). 1.00 (HEALTH-2, 2 Jan 2027): the Health section of the Gym app. Private to one person: it reads `health_daily` with the signed-in user's own login, and the table's
+/* gym-health.js 1.04 (HEALTH-5, 2 Jan 2027: This week card, bed and wake regularity chart, day-of-week pattern). 1.03 (HEALTH-4, 2 Jan 2027: the Shortcut name is a setting, default Send_Daily_Health_Data; Send now opens like Gym's weight link and Trains' app link, target=_blank). 1.01 (HEALTH-3, 2 Jan 2027: stacked sleep-stage bars with tap detail, gym-day dots, Today block, #health link). 1.00 (HEALTH-2, 2 Jan 2027): the Health section of the Gym app. Private to one person: it reads `health_daily` with the signed-in user's own login, and the table's
  * row security returns nothing for anyone else, so the Health tab stays hidden for everyone but its owner. Nothing is written from here; the Shortcut writes through pal-health-ingest.
  * Display only: patterns and plain numbers, no scores, no causes. Gym passes in two readers (manual weights, gym session dates) so nothing is logged twice.
  * A copy of the last read is kept in the device store (rebuildable) so the tab opens offline. Targets (steps, hours asleep) live in this browser only. */
@@ -85,6 +85,49 @@
     var u = d.sleep;
     return '<div class="gh-ins"><b>' + short(d.day) + '</b>: bed ' + u.bed + ', up ' + u.wake + '. ' + hm(u.asleepMin) + ' asleep: Deep ' + u.deepMin + ' min, Core ' + u.coreMin + ' min, REM ' + u.remMin + ' min. Awake ' + u.awakeMin + ' min over ' + u.awakenings + ' waking spells.</div>';
   }
+  var DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var wakeMin = function (d) { var p = d.sleep.wake.split(':'); return +p[0] * 60 + +p[1]; };
+  var bedClock = function (a) { return clock(a + 18 * 60); };   // average of minutes-after-18:00 back to a clock time
+  var ord = function (a) { return a.slice().sort(function (x, y) { return x - y; }); };
+  var med = function (a) { a = ord(a); return a.length ? (a[Math.floor((a.length - 1) / 2)] + a[Math.ceil((a.length - 1) / 2)]) / 2 : null; };
+
+  function weekly(all) {
+    var n = all.filter(function (d) { return d.sleep; }), a = n.slice(-7), b = n.slice(-14, -7);
+    if (a.length < 4 || b.length < 4) return '';
+    var ma = avg(a.map(function (d) { return d.sleep.asleepMin; })), mb = avg(b.map(function (d) { return d.sleep.asleepMin; })), dm = Math.round(ma - mb);
+    var ba = avg(a.map(function (d) { return minAfter18(d.sleep.bedStartMin); })), bb = avg(b.map(function (d) { return minAfter18(d.sleep.bedStartMin); })), db = Math.round(ba - bb);
+    var sa = avg(all.slice(-7).map(function (d) { return d.steps; }).filter(function (x) { return x != null; })), sb = avg(all.slice(-14, -7).map(function (d) { return d.steps; }).filter(function (x) { return x != null; }));
+    var L = ['Over the last 7 nights you averaged ' + hm(ma) + ' asleep' + (Math.abs(dm) >= 5 ? ', about ' + Math.abs(dm) + ' minutes ' + (dm > 0 ? 'more' : 'less') + ' than the week before.' : ', much the same as the week before.')];
+    L.push('Your average bed time was ' + bedClock(ba) + (Math.abs(db) >= 10 ? ', ' + Math.abs(db) + ' minutes ' + (db > 0 ? 'later' : 'earlier') + ' than the week before.' : ', about the same as the week before.'));
+    if (sa != null && sb != null) L.push('Steps averaged ' + Math.round(sa).toLocaleString('en-GB') + ' a day' + (Math.abs(sa - sb) >= 300 ? ', ' + (sa > sb ? 'up' : 'down') + ' about ' + Math.round(Math.abs(sa - sb) / 100) * 100 + ' on the week before.' : ', about the same as the week before.'));
+    return '<div class="card"><div class="gh-h">This week</div>' + L.map(function (x) { return '<div class="gh-ins">' + esc(x) + '</div>'; }).join('') + '<div class="gh-note">Week against week, from your own numbers. Some weeks are simply different.</div></div>';
+  }
+  function regularity(all) {
+    var n = all.filter(function (d) { return d.sleep; }).slice(-30);
+    if (n.length < 7) return '';
+    var W = 520, rh = 6, H = n.length * rh + 16, a0 = 3 * 60, a1 = 16 * 60;   // 21:00 to 10:00 as minutes after 18:00 (3 h .. 16 h)
+    var X = function (m) { return (m - a0) / (a1 - a0) * (W - 6) + 3; };
+    var beds = n.map(function (d) { return minAfter18(d.sleep.bedStartMin); }), wakes = n.map(function (d) { return wakeMin(d) + 6 * 60; }), mb = med(beds), mw = med(wakes);
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;display:block" role="img" aria-label="Bed and wake times by night">';
+    [21, 23, 1, 3, 5, 7, 9].forEach(function (hh) { var m = ((hh * 60 - 18 * 60) + 1440) % 1440; svg += '<line x1="' + X(m) + '" x2="' + X(m) + '" y1="0" y2="' + (H - 14) + '" stroke="var(--sep)"/><text x="' + X(m) + '" y="' + (H - 2) + '" fill="var(--ink4)" font-size="9" text-anchor="middle">' + String(hh).padStart(2, '0') + ':00</text>'; });
+    svg += '<rect x="' + X(mb - 30) + '" y="0" width="' + (X(mb + 30) - X(mb - 30)) + '" height="' + (H - 14) + '" fill="var(--accent)" opacity=".10"/><rect x="' + X(mw - 30) + '" y="0" width="' + (X(mw + 30) - X(mw - 30)) + '" height="' + (H - 14) + '" fill="var(--accent)" opacity=".10"/>';
+    n.forEach(function (d, i) { svg += '<rect x="' + X(beds[i]) + '" y="' + (i * rh + 1) + '" width="' + Math.max(2, X(wakes[i]) - X(beds[i])) + '" height="' + (rh - 2) + '" rx="2" fill="var(--ink3)" opacity=".85"/>'; });
+    svg += '</svg>';
+    var sb = sd(beds), sw = sd(wakes);
+    return '<div class="card"><div class="gh-h">Bed and wake times · last ' + n.length + ' nights</div>' + svg + '<div class="gh-note">Each bar runs from going to bed to getting up, oldest at the top. The pale bands are your usual bed time (' + clock(mb + 18 * 60) + (sb != null ? ', varies about ' + Math.round(sb) + ' min' : '') + ') and usual wake time (' + clock(mw - 6 * 60) + (sw != null ? ', varies about ' + Math.round(sw) + ' min' : '') + '). Straighter edges mean a steadier routine.</div></div>';
+  }
+  function byWeekday(all) {
+    var n = all.filter(function (d) { return d.sleep; }).slice(-60), g = {};
+    n.forEach(function (d) { var k = (new Date(dayMs(d.day)).getUTCDay() + 6) % 7; (g[k] = g[k] || []).push(d); });   // the night's weekday = the evening you went to bed
+    var ks = Object.keys(g).filter(function (k) { return g[k].length >= 3; });
+    if (ks.length < 5) return '';
+    var rows = [1, 2, 3, 4, 5, 6, 0].map(function (k) {
+      var a = g[k]; if (!a || a.length < 3) return '';
+      var m = avg(a.map(function (d) { return d.sleep.asleepMin; })), bd = avg(a.map(function (d) { return minAfter18(d.sleep.bedStartMin); }));
+      return '<div class="gh-row" style="align-items:center"><span style="width:84px">' + DOW[k] + ' night</span><span style="flex:1;height:8px;background:var(--surface2);border-radius:4px;overflow:hidden"><i style="display:block;height:8px;width:' + Math.min(100, m / 540 * 100) + '%;background:var(--ink3)"></i></span><span style="width:150px;text-align:right"><b>' + hm(m) + '</b> · bed ' + bedClock(bd) + '</span></div>';
+    }).join('');
+    return '<div class="card"><div class="gh-h">By night of the week · up to 60 nights</div>' + rows + '<div class="gh-note">Each row is the evening you went to bed, so "Friday night" ends on Saturday morning. Averages over at least three nights each.</div></div>';
+  }
   function mergedDays() {
     var manual = {}; try { (hooks.weights && hooks.weights() || []).forEach(function (w) { if (w.date && w.weightKg) manual[w.date] = +w.weightKg; }); } catch (e) {}
     return rows.map(function (r) {
@@ -130,6 +173,7 @@
     var h = '<div class="gh-tabs">' + [14, 30, 60].map(function (n) { return '<button class="' + (range === n ? 'on' : '') + '" onclick="GymHealth.setRange(' + n + ')">' + n + ' days</button>'; }).join('') + '<a class="gh-btn" target="_blank" rel="noopener" href="shortcuts://run-shortcut?name=' + encodeURIComponent(targets.shortcut) + '">Send now</a></div>';
     var ago = today && today.at ? today.at : null;
     h += '<div class="card"><div class="gh-h">Today</div><div class="gh-big">' + (today && today.steps != null ? today.steps.toLocaleString('en-GB') + ' steps' : 'No steps yet') + '</div><div class="gh-sub">' + (today && today.steps != null ? Math.round(today.steps / targets.steps * 100) + '% of your ' + targets.steps.toLocaleString('en-GB') + ' target' : '') + (last ? '<br>Last night ' + hm(last.sleep.asleepMin) + ' asleep' : '') + '<br>' + (ago ? 'Data last sent ' + new Date(ago).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'Use Send now to refresh') + '</div></div>';
+    h += weekly(all);
     h += '<div class="gh-grid">';
     h += '<div class="card"><div class="gh-h">Sleep · last night</div><div class="gh-big">' + (last ? hm(last.sleep.asleepMin) : '—') + '</div>' + spark(all.filter(function (d) { return d.sleep; }).slice(-14).map(function (d) { return d.sleep.asleepMin; }), 'var(--accent)') + '<div class="gh-sub">' + (last ? (last.day === today.day ? 'Last night' : short(last.day)) + ' · bed ' + last.sleep.bed + ' · up ' + last.sleep.wake : 'No sleep recorded yet') + (sl.length ? '<br>14-night average ' + hm(avg(sl)) : '') + '</div></div>';
     h += '<div class="card"><div class="gh-h">Steps' + (today && today.steps != null ? ' · ' + (today.day === new Date().toISOString().slice(0, 10) ? 'today' : short(today.day)) : '') + '</div><div class="gh-big">' + (today && today.steps != null ? today.steps.toLocaleString('en-GB') : '—') + '</div>' + spark(all.slice(-14).map(function (d) { return d.steps; }), 'var(--ink2)') + '<div class="gh-sub">' + (st7.length ? '7-day average ' + Math.round(avg(st7)).toLocaleString('en-GB') : '') + '</div></div>';
@@ -137,6 +181,7 @@
     h += '<div class="card"><div class="gh-h">Average heart rate</div><div class="gh-big">' + (hr7.filter(Boolean).length ? Math.round(avg(hr7.filter(Boolean))) + ' bpm' : '—') + '</div>' + spark(hr7, 'var(--ink2)') + '<div class="gh-sub">Average over each day, 14 days</div></div>';
     h += '</div>';
     h += '<div class="card"><div class="gh-h">Sleep by night · ' + range + ' nights</div>' + sleepBars(shown, gd) + legend() + detail(all) + '<div class="gh-note">Stage times are estimated by your watch. The dashed line is your ' + targets.sleepH + ' h target for time asleep (Deep, Core and REM). A guide, not a pass mark.</div></div>';
+    h += regularity(all) + byWeekday(all);
     h += '<div class="card"><div class="gh-h">What the numbers show</div>' + patterns(all).map(function (p) { return '<div class="gh-ins">' + esc(p) + '</div>'; }).join('') + '<div class="gh-note">These are patterns in your own data, not a diagnosis, and one thing lining up with another does not mean it caused it. If poor sleep keeps going, your GP can help.</div></div>';
     h += '<div class="card"><div class="gh-h">Steps · ' + range + ' days</div>' + bars(shown, function (d) { return d.steps; }, function (d) { return d.steps >= targets.steps; }, Math.max(targets.steps * 1.6, 12000), targets.steps, 'Steps') + '<div class="gh-note">Bright bars reached your ' + targets.steps.toLocaleString('en-GB') + ' target.</div></div>';
     h += '<div class="card"><div class="gh-h">Nights</div>' + all.filter(function (d) { return d.sleep; }).slice(-range).reverse().slice(0, 30).map(function (d) { var s = d.sleep; return '<div class="gh-row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span>' + short(d.day) + ' · ' + s.bed + ' to ' + s.wake + '</span><b>' + hm(s.asleepMin) + ' asleep</b></div><div style="font-size:11.5px;color:var(--ink3);margin-top:2px">Deep ' + s.deepMin + ' · Core ' + s.coreMin + ' · REM ' + s.remMin + ' · Awake ' + s.awakeMin + ' min</div></div>'; }).join('') + '</div>';
@@ -165,7 +210,7 @@
     if (e.origin === location.origin && e.data && e.data.type === 'PAL_OPEN' && e.data.view === 'health') { try { if (window.switchTab && $('tab-health')) switchTab('health'); } catch (x) {} }
   });
   window.GymHealth = {
-    VERSION: '1.03',
+    VERSION: '1.04',
     init: function (h) {
       hooks = h || {}; host = $('ghHost');
       try { var c = JSON.parse(store().getItem(CACHE) || 'null'); if (c && c.length) { rows = c; showTab(); } } catch (e) {}
