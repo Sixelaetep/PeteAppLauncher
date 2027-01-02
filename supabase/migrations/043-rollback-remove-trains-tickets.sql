@@ -1,0 +1,2 @@
+-- 043: rollback of 042 for the structure only. Deleted ticket rows and files cannot be restored.
+-- Re-run 040-trains-tickets-bucket.sql to recreate the bucket and both policies.
