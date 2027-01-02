@@ -1,4 +1,4 @@
-// pal-health-ingest (v1.1): receives the daily Apple Health Shortcut and saves one private row per day in health_daily (sleep figures per night, steps, weight, average heart rate). Re-sending a day overwrites its figures.
+// pal-health-ingest (v1.2): receives the daily Apple Health Shortcut and saves one private row per day in health_daily (sleep figures per night, steps, weight, average and resting heart rate, exercise minutes). Re-sending a day overwrites its figures.
 // Secrets: HEALTH_INGEST_KEY (header x-health-key), CURVE_USER_ID (owner; HEALTH_USER_ID wins if set). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
 // Private data: never log values.
 import { sleepNights, dayFigures, lines } from './logic.ts';

@@ -20,5 +20,8 @@ const nap = sleepNights(['1 Jan 2027 at 14:00'], ['1 Jan 2027 at 14:20'], ['Core
 ok(Object.keys(nap.nights).length === 0, 'short nap ignored');
 const d = dayFigures({ date: '2027-01-02', steps: '8,420', weight: '', heart_rate: '61.234' });
 ok(d.day === '2027-01-02' && d.fig.steps === 8420 && d.fig.hrAvg === 61.2 && d.fig.weightKg === undefined, 'figures');
+const e = dayFigures({ date: '2027-01-02', resting_heart_rate: '58.44', exercise_min: '34.6' });
+ok(e.fig.restingHr === 58.4 && e.fig.exerciseMin === 35, 'resting and exercise');
+ok(dayFigures({ date: '2027-01-02', resting_heart_rate: '', exercise_min: '' }).fig.restingHr === undefined, 'empty ignored');
 console.log(f ? f + ' failed' : 'all passed');
 process.exit(f ? 1 : 0);

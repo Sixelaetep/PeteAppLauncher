@@ -59,5 +59,8 @@ export function dayFigures(b: Record<string, unknown>): { day: string | null; fi
   if (steps !== null && steps >= 0) fig.steps = Math.round(steps);
   if (w !== null && w > 20 && w < 400) fig.weightKg = Math.round(w * 100) / 100;
   if (hr !== null && hr > 20 && hr < 250) fig.hrAvg = Math.round(hr * 10) / 10;
+  const rhr = num(b.resting_heart_rate), ex = num(b.exercise_min);
+  if (rhr !== null && rhr > 30 && rhr < 150) fig.restingHr = Math.round(rhr * 10) / 10;
+  if (ex !== null && ex >= 0 && ex <= 1440) fig.exerciseMin = Math.round(ex);
   return { day: p ? p.day : null, fig };
 }
