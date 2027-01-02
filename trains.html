@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0369A1" id="metaThemeColor">
 <script>(function(){try{var t=localStorage.getItem('pal_theme'),d=t==='dark'||(t!=='light'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.getElementById('metaThemeColor');if(m)m.setAttribute('content',d?'#0B1620':'#0369A1');}catch(e){}})();</script>
 <script>(function(){try{var o=JSON.parse(localStorage.getItem('trains_v1')||'null'),l=o&&o.cfg&&o.cfg.look;document.documentElement.setAttribute('data-look',l==='clean'?'clean':'board')}catch(e){document.documentElement.setAttribute('data-look','board')}})();</script>
-<title>Trains v1.11</title>
+<title>Trains v1.12</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230369A1'/><text x='16' y='23' font-size='19' text-anchor='middle'>T</text></svg>">
 <style>
 :root{--bg:#F3F6FA;--surface:#FFFFFF;--surface2:#E8EEF5;--border:#D3DEEA;--sep:#E2E9F1;--acc:#0369A1;--accTx:#FFFFFF;--ink:#10242B;--ink2:#2F424A;--ink3:#475A63;--amber:#B45309;--red:#B42318;--ok:#1F7A4D;--inb:#8798A1;--warnbg:#FDECEA;--thumb:#E8EEF5;--toast:#FFFFFF;--bar:#D3DEEA;--stl:#E5EBEE;--stlt:#2F424A;--stg:#FCEBD3;--stgt:#7C3A06;--stn:#D6EEF4;--stnt:#0A3340;--pal-rail:232px;--nav-h:60px;
@@ -197,7 +197,8 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 <script src="pal-shared.js?v=1.28"></script>
 <script>try{PalRail.init({logo:'#side .brand',app:'trains',bottom:['#sync-chip','#side button[data-v="settings"]']});}catch(e){}</script>
 <script>
-var PAL_APP_VERSION = '1.11';
+var PAL_APP_VERSION = '1.12';
+/* v1.12 (TRAINS-14): inside the launcher a ticket is shown by the launcher full screen (PAL_TICKET_SHOW with the images; PAL_TICKET_ACK back); on its own, or if no answer in 1 s, the old in-app viewer is used */
 /* v1.11 (TRAINS-13): the floating Tickets button is gone (the ticket buttons are at the top of Home and in the tickets bar) */
 /* v1.10 (TRAINS-12): the ScotRail app button points at the new official app (App Store id 6788413784, ScotRail Trains Limited); the old id 464015282 is not available in the UK store any more */
 /* v1.09 (TRAINS-11): the launcher shows Outward / Return ticket buttons (card.tk) and opens a ticket with PAL_OPEN {view:'ticket', id:'out'|'ret'} */
@@ -683,7 +684,7 @@ function exportJson() {
 /* ---------- theme ---------- */
 function applyLook() { var b = look() === 'board'; document.documentElement.setAttribute('data-look', b ? 'board' : 'clean'); var m = $('metaThemeColor'); if (m) m.setAttribute('content', b ? '#0B0B0B' : (document.documentElement.getAttribute('data-theme') === 'dark' ? '#0B1620' : '#0369A1')); }
 function applyTheme(dark) { document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light'); var m = $('metaThemeColor'); if (m) m.setAttribute('content', dark ? '#0B1620' : '#0369A1'); }
-window.addEventListener('message', function (e) { if (e.origin !== location.origin || !e.data) return; if (e.data.type === 'PAL_THEME' && e.data.theme) applyTheme(e.data.theme === 'dark'); if (e.data.type === 'PAL_OPEN' && e.data.view === 'ticket') { try { openTicket(e.data.id === 'ret' ? 'ret' : 'out'); } catch (x) {} } });
+window.addEventListener('message', function (e) { if (e.origin !== location.origin || !e.data) return; if (e.data.type === 'PAL_THEME' && e.data.theme) applyTheme(e.data.theme === 'dark'); if (e.data.type === 'PAL_TICKET_ACK') tkAck = true; if (e.data.type === 'PAL_OPEN' && e.data.view === 'ticket') { try { openTicket(e.data.id === 'ret' ? 'ret' : 'out'); } catch (x) {} } });
 try { if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function (e) { var t = null; try { t = localStorage.getItem('pal_theme'); } catch (x) {} if (!t) applyTheme(e.matches); }); } catch (e) {}
 
 /* ---------- tickets (v1.08) ---------- */
@@ -735,7 +736,19 @@ function ticketBar() {
 }
 function wakeOn() { try { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').then(function (l) { wl = l; l.addEventListener('release', function () { wl = null; }); }).catch(function () {}); } catch (e) {} }
 function wakeOff() { try { if (wl) wl.release(); } catch (e) {} wl = null; }
+var tkAck = false;
 function openTicket(dir, i) {
+  var all = liveTickets(); if (!all.length) { toast('No tickets saved'); return; }
+  if (!dir) dir = all[0].dir; if (!ticketsFor(dir).length) dir = dir === 'out' ? 'ret' : 'out';
+  if (window.parent === window) { openTicketLocal(dir, i); return; }
+  tkAck = false;
+  Promise.all(all.map(function (t) { return ticketBlob(t).then(function (b) { return { id: t.id, dir: t.dir, date: t.travelDate, blob: b }; }, function () { return null; }); })).then(function (list) {
+    list = list.filter(Boolean); if (!list.length) { openTicketLocal(dir, i); return; }
+    try { window.parent.postMessage({ type: 'PAL_TICKET_SHOW', dir: dir, i: i || 0, tickets: list }, location.origin); } catch (e) { openTicketLocal(dir, i); return; }
+    setTimeout(function () { if (!tkAck) openTicketLocal(dir, i); }, 1000);
+  });
+}
+function openTicketLocal(dir, i) {
   var all = liveTickets(); if (!all.length) { toast('No tickets saved'); return; }
   if (!dir) dir = all[0].dir; if (!ticketsFor(dir).length) dir = dir === 'out' ? 'ret' : 'out';
   UI.tk = { dir: dir, i: Math.max(0, Math.min(i || 0, ticketsFor(dir).length - 1)) }; $('tkv').classList.remove('hidden'); wakeOn(); drawTicket();
