@@ -5,7 +5,7 @@
    Reset: the launcher's Reload button unregisters this worker and deletes its cache (not the train ticket caches). */
 var CACHE = 'pal-shell-v1';
 var SLOW_MS = 4000;
-var CORE = ['index.html', 'manifest.json', 'pal-shared.js', 'pal-store.js', 'pal-clean.css', 'pal-diag.js', 'pal-weather.js', 'pal-football.js', 'pal-espn-scores.js', 'pal-lfc-lineup.js', 'pal-lfc-cards.js', 'pal-match-subs.js', 'pal-gcal.js', 'pal-habits.js',
+var CORE = ['index.html', 'manifest.json', 'pal-shared.js', 'pal-store.js', 'pal-clean.css', 'pal-diag.js', 'pal-weather.js', 'pal-football.js', 'pal-espn-scores.js', 'pal-lfc-lineup.js', 'pal-lfc-cards.js', 'pal-match-subs.js', 'pal-gcal.js', 'pal-habits.js', 'pal-alerts.js',
   'fonts/barlowcond-600-latin.woff2', 'fonts/barlowcond-700-latin.woff2', 'fonts/barlowcond-800-latin.woff2', 'fonts/bricolage-latin-ext.woff2', 'fonts/bricolage-latin.woff2', 'fonts/courierprime-400-latin.woff2', 'fonts/courierprime-700-latin.woff2', 'fonts/dmsans-latin-ext.woff2', 'fonts/dmsans-latin.woff2', 'fonts/nunito-latin.woff2', 'fonts/pal-fonts.css', 'fonts/specialelite-latin.woff2', 'icons/icon-192.png', 'icons/lfc-crest.svg',
   'larder.html', 'house.html', 'gym-tracker.html', 'petecal.html', 'trains.html'];
 
@@ -48,5 +48,21 @@ self.addEventListener('fetch', function (e) {
       if (!settled) { settled = true; resolve(r); }
     }, function () { clearTimeout(timer); useSaved(true); });
     e.waitUntil(net.catch(function () {}));
+  }));
+});
+
+/* ALERTS-1 (v1.1.0): phone alerts. The server (Edge Function pal-alerts) sends a web push; iOS needs a visible notification every time.
+   payload: { title, body, tag, open: { app, view } | null }. A tap focuses the launcher and tells it what to open, or opens the launcher with ?alert=. */
+self.addEventListener('push', function (e) {
+  var d = {}; try { d = e.data ? e.data.json() : {}; } catch (x) { try { d = { body: e.data.text() }; } catch (y) {} }
+  e.waitUntil(self.registration.showNotification(d.title || "Pete's Apps", { body: d.body || '', tag: d.tag || undefined, icon: 'icons/icon-192.png', data: { open: d.open || null } }));
+});
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var open = e.notification.data && e.notification.data.open;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    var c = null; for (var i = 0; i < list.length; i++) if (list[i].url.indexOf(self.registration.scope) === 0) { c = list[i]; break; }
+    if (c) { try { c.postMessage({ type: 'PAL_ALERT_OPEN', open: open }); } catch (x) {} return c.focus(); }
+    return self.clients.openWindow(self.registration.scope + 'index.html' + (open ? '?alert=' + encodeURIComponent(JSON.stringify(open)) : ''));
   }));
 });
