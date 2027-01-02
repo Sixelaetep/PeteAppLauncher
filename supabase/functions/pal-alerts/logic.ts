@@ -3,6 +3,11 @@ export const TZ = 'Europe/London';
 // Mandolin is Pete's only: its alert is never sent to, or sampled for, anyone else (whatever their settings say). These ids are already in the public repo (shared-table policies).
 export const MANDOLIN_USERS = ['d3203136-833d-405b-9a48-13d7045df4fd'];
 export const mandolinAllowed = (uid: string) => MANDOLIN_USERS.includes(uid);
+// Health reminders are Pete's only too (the Health tab exists only for his login). The alert text carries no figures.
+export const healthAllowed = mandolinAllowed;
+export const HEALTH_FRESH_MIN = 120;   // skip the reminder if health data arrived in the last 2 hours
+export const healthFresh = (lastUpdatedIso: string | null | undefined, at: Date) => !!lastUpdatedIso && at.getTime() - new Date(lastUpdatedIso).getTime() < HEALTH_FRESH_MIN * 60000 && at.getTime() >= new Date(lastUpdatedIso).getTime();
+export function healthPayload() { return { title: 'Send your health data', body: 'Tap to open Gym.', tag: 'health', open: { app: 'gym', view: 'health' } }; }
 export const WINDOW_MIN = 10;   // an alert up to 10 minutes late still goes; older timed alerts are dropped
 
 export interface Settings {
@@ -12,6 +17,8 @@ export interface Settings {
   house: { on: boolean; time: string };
   daily: { on: boolean; time: string };
   food: { on: boolean; time: string };
+  healthAm: { on: boolean; time: string };
+  healthPm: { on: boolean; time: string };
   cal: { on: boolean; mins: number };
 }
 export const DEFAULTS: Settings = {
@@ -21,6 +28,8 @@ export const DEFAULTS: Settings = {
   house: { on: true, time: '09:00' },
   daily: { on: true, time: '07:30' },
   food: { on: true, time: '08:00' },
+  healthAm: { on: true, time: '08:30' },
+  healthPm: { on: true, time: '20:30' },
   cal: { on: false, mins: 15 },
 };
 const okTime = (t: unknown) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
@@ -29,7 +38,7 @@ export function mergeSettings(saved: any): Settings {
   const s: Settings = JSON.parse(JSON.stringify(DEFAULTS));
   if (!saved || typeof saved !== 'object') return s;
   if (typeof saved.details === 'boolean') s.details = saved.details;
-  for (const k of ['mandolin', 'house', 'daily', 'food'] as const) {
+  for (const k of ['mandolin', 'house', 'daily', 'food', 'healthAm', 'healthPm'] as const) {
     const v = saved[k]; if (!v || typeof v !== 'object') continue;
     if (typeof v.on === 'boolean') s[k].on = v.on;
     if (okTime(v.time)) s[k].time = v.time;

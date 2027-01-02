@@ -1,4 +1,4 @@
-/* pal-alerts.js v1.1.1 (ALERTS-3, launcher v12.209: Lex can use Alerts; the Mandolin row is shown to Pete only). Earlier: v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
+/* pal-alerts.js v1.2.0 (ALERTS-4, launcher v12.210: Pete-only Health data reminders, morning and evening). Earlier: v1.1.1 (ALERTS-3, launcher v12.209: Lex can use Alerts; the Mandolin row is shown to Pete only). Earlier: v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
  * Phone alerts screen for the launcher (Pete only for now). Loaded on demand the first time Alerts is opened, and once after sign-in
  * on a device where alerts are already on (to re-create the push subscription if the system dropped it).
  * Talks to: table pal_alerts (records settings, sub_<id>) through PalSync.sbFetch; Edge Function pal-alerts (actions vapid, test).
@@ -19,8 +19,8 @@
   function uid() { return window.PalSync && window.PalSync.getUserId && window.PalSync.getUserId(); }
 
   /* ---- settings (same shape as the server's defaults in supabase/functions/pal-alerts/logic.ts) ---- */
-  var DEFAULTS = { tz: 'Europe/London', details: true, mandolin: { on: true, time: '19:00' }, fpl: { on: true, h24: true, h2: true }, house: { on: true, time: '09:00' }, daily: { on: true, time: '07:30' }, food: { on: true, time: '08:00' }, cal: { on: false, mins: 15 } };
-  function merge(saved) { var s = JSON.parse(JSON.stringify(DEFAULTS)); if (!saved) return s; ['mandolin', 'house', 'daily', 'food', 'fpl', 'cal'].forEach(function (k) { if (saved[k] && typeof saved[k] === 'object') Object.keys(saved[k]).forEach(function (f) { s[k][f] = saved[k][f]; }); }); if (typeof saved.details === 'boolean') s.details = saved.details; return s; }
+  var DEFAULTS = { tz: 'Europe/London', details: true, mandolin: { on: true, time: '19:00' }, fpl: { on: true, h24: true, h2: true }, house: { on: true, time: '09:00' }, daily: { on: true, time: '07:30' }, food: { on: true, time: '08:00' }, healthAm: { on: true, time: '08:30' }, healthPm: { on: true, time: '20:30' }, cal: { on: false, mins: 15 } };
+  function merge(saved) { var s = JSON.parse(JSON.stringify(DEFAULTS)); if (!saved) return s; ['mandolin', 'house', 'daily', 'food', 'healthAm', 'healthPm', 'fpl', 'cal'].forEach(function (k) { if (saved[k] && typeof saved[k] === 'object') Object.keys(saved[k]).forEach(function (f) { s[k][f] = saved[k][f]; }); }); if (typeof saved.details === 'boolean') s.details = saved.details; return s; }
   function rest(path, method, body, extra) { return window.PalSync.sbFetch(path, method, body, extra); }
   function loadSettings() {
     return rest('/pal_alerts?user_id=eq.' + uid() + '&record_key=eq.settings&select=data', 'GET').then(function (r) { return r.ok ? r.json() : []; }).then(function (a) { settings = merge(a[0] && a[0].data); return settings; }).catch(function () { settings = merge(null); return settings; });
@@ -100,6 +100,8 @@
     { key: 'fpl', kind: 'fpl', id: 'Fpl', title: 'FPL deadlines', desc: 'Before the gameweek locks.', subs: [['h24', '24 hours before'], ['h2', '2 hours before']] },
     { key: 'house', kind: 'house', id: 'House', title: 'House put-backs', desc: 'On the day a checked-out thing is due back.', time: true },
     { key: 'food', kind: 'food', id: 'Food', title: 'Food reminders', desc: 'Reminders due today (on a meal or with no meal).', time: true },
+    { key: 'healthAm', kind: 'healthAm', id: 'HealthAm', title: 'Health data, morning', desc: 'A nudge to send your health data. Opens Gym on Health. No figures in the alert. Skipped if data arrived in the last 2 hours.', time: true, peteOnly: true },
+    { key: 'healthPm', kind: 'healthPm', id: 'HealthPm', title: 'Health data, evening', desc: 'The same nudge in the evening.', time: true, peteOnly: true },
     { key: 'daily', kind: 'daily', id: 'Daily', title: 'Daily list', desc: 'Today\'s calendar events, Food reminders and put-backs in one alert. Nothing on today: no alert.', time: true }
   ];
   function specCard(x, dev) {
@@ -133,10 +135,10 @@
       '<p id="alNext"><b>' + esc(nextText()) + '</b></p>' +
       (dev.state === 'on' ? '<div class="alr"><span>See it without waiting</span><button type="button" class="alb" id="alMandNow">Send the Mandolin alert now</button></div>' : '') + '</div>') : '') +
       '<div class="alc"><div class="alr"><span><b>Show details on the lock screen</b><p style="margin:0">Off: the alert just says Reminder.</p></span>' + sw('alDetails', s.details, 'Show details on the lock screen') + '</div></div>' +
-      SPECS.map(function (x) { return specCard(x, dev); }).join('');
+      SPECS.filter(function (x) { return !x.peteOnly || host.isPete; }).map(function (x) { return specCard(x, dev); }).join('');
     function $(i) { return document.getElementById(i); }
     $('alClose').onclick = close;
-    SPECS.forEach(wireSpec);
+    SPECS.forEach(function (x) { if (!x.peteOnly || host.isPete) wireSpec(x); });
     if ($('alMandOn')) $('alMandOn').onclick = function () { settings.mandolin.on = !settings.mandolin.on; setSw(this, settings.mandolin.on); $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); };
     $('alDetails').onclick = function () { settings.details = !settings.details; setSw(this, settings.details); saveSettings(); };
     if ($('alMandTime')) $('alMandTime').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { settings.mandolin.time = this.value; $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); } };
