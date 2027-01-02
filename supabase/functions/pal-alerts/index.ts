@@ -2,6 +2,7 @@
 // Actions: run (every minute, from pg_cron; header x-alerts-key), vapid and test (signed-in user's token). verify_jwt is OFF because the scheduler has no user token;
 // run checks the key held in pal_alerts_private, the other actions check the token themselves.
 // Tables: pal_alerts (settings, sub_<id>, sent_<key>), pal_alerts_private (push keys, cron_key; server only). Push keys are made here on first use.
+// v1.6 (2 Jan 2027): three optional extra health-data reminder times (healthE1-3, off by default).
 // v1.5 (2 Jan 2027): morning and evening "Send your health data" reminders (Pete only, no figures in the text, skipped if health_daily changed in the last 2 hours; reads health_daily.updated_at only).
 // v1.4 (2 Jan 2027): a sample with nothing due (House, Food, daily list) sends a clearly marked Example alert, so delivery can be tested on empty data.
 // v1.3 (2 Jan 2027): the Mandolin alert and its sample are Pete only (mandolinAllowed in logic.ts); the other alerts are per person: each person's own subscription, settings and (for the daily list) own Google login.
@@ -97,7 +98,7 @@ async function sample(uid: string, kind: string): Promise<{ payload?: unknown; n
   const sr = await rows(`pal_alerts?user_id=eq.${uid}&record_key=eq.settings&select=data`);
   const s = mergeSettings(sr[0] && sr[0].data), now = londonNow(new Date()), at = new Date();
   if (kind === 'mandolin') return mandolinAllowed(uid) ? { payload: mandolinPayload(s.details) } : { note: 'Not available.' };
-  if (kind === 'healthAm' || kind === 'healthPm') return healthAllowed(uid) ? { payload: healthPayload() } : { note: 'Not available.' };
+  if (kind === 'healthAm' || kind === 'healthPm' || kind === 'healthE1' || kind === 'healthE2' || kind === 'healthE3') return healthAllowed(uid) ? { payload: healthPayload() } : { note: 'Not available.' };
   if (kind === 'fpl') { const ev = nextFplEvent(await fplEvents(), at); return ev ? { payload: fplPayload(ev, '2h', s.details) } : { note: 'No upcoming deadline found.' }; }
   if (kind === 'house') { const h = houseDue(await houseItems(), now.date), l = h.today.concat(h.late); return l.length ? { payload: housePayload(l, s.details) } : { payload: { title: 'Example: put back the drill', body: 'Nothing is due back, so this is an example. Tap to open House.', tag: 'house', open: { app: 'house', view: 'plan' } } }; }
   if (kind === 'food') { const f = foodDue(await foodWeeks(now.date), now.date), l = f.today.concat(f.late); return l.length ? { payload: foodPayload(l, s.details) } : { payload: { title: 'Example: Food reminder', body: 'No reminders are due, so this is an example. Tap to open Food.', tag: 'food', open: { app: 'larder', view: 'today' } } }; }
@@ -124,7 +125,7 @@ async function run(dry: boolean, at: Date) {
       }
     }
     // Health reminders (Pete only): a nudge to run the Shortcut; skipped if data arrived in the last 2 hours
-    if (healthAllowed(uid)) for (const [k, c] of [['am', s.healthAm], ['pm', s.healthPm]] as const) {
+    if (healthAllowed(uid)) for (const [k, c] of [['am', s.healthAm], ['pm', s.healthPm], ['e1', s.healthE1], ['e2', s.healthE2], ['e3', s.healthE3]] as const) {
       if (!c.on || !dueDaily(c.time, now.min)) continue;
       const last = (await rows(`health_daily?user_id=eq.${uid}&select=updated_at&order=updated_at.desc&limit=1`))[0];
       if (last && healthFresh(last.updated_at, at)) continue;

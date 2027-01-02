@@ -19,6 +19,9 @@ export interface Settings {
   food: { on: boolean; time: string };
   healthAm: { on: boolean; time: string };
   healthPm: { on: boolean; time: string };
+  healthE1: { on: boolean; time: string };
+  healthE2: { on: boolean; time: string };
+  healthE3: { on: boolean; time: string };
   cal: { on: boolean; mins: number };
 }
 export const DEFAULTS: Settings = {
@@ -30,6 +33,9 @@ export const DEFAULTS: Settings = {
   food: { on: true, time: '08:00' },
   healthAm: { on: true, time: '08:30' },
   healthPm: { on: true, time: '20:30' },
+  healthE1: { on: false, time: '12:30' },
+  healthE2: { on: false, time: '16:00' },
+  healthE3: { on: false, time: '22:00' },
   cal: { on: false, mins: 15 },
 };
 const okTime = (t: unknown) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
@@ -38,7 +44,7 @@ export function mergeSettings(saved: any): Settings {
   const s: Settings = JSON.parse(JSON.stringify(DEFAULTS));
   if (!saved || typeof saved !== 'object') return s;
   if (typeof saved.details === 'boolean') s.details = saved.details;
-  for (const k of ['mandolin', 'house', 'daily', 'food', 'healthAm', 'healthPm'] as const) {
+  for (const k of ['mandolin', 'house', 'daily', 'food', 'healthAm', 'healthPm', 'healthE1', 'healthE2', 'healthE3'] as const) {
     const v = saved[k]; if (!v || typeof v !== 'object') continue;
     if (typeof v.on === 'boolean') s[k].on = v.on;
     if (okTime(v.time)) s[k].time = v.time;

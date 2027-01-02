@@ -1,4 +1,4 @@
-/* pal-alerts.js v1.2.0 (ALERTS-4, launcher v12.210: Pete-only Health data reminders, morning and evening). Earlier: v1.1.1 (ALERTS-3, launcher v12.209: Lex can use Alerts; the Mandolin row is shown to Pete only). Earlier: v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
+/* pal-alerts.js v1.3.0 (ALERTS-5, launcher v12.211: three optional extra health-data reminder times). Earlier: v1.2.0 (ALERTS-4, launcher v12.210: Pete-only Health data reminders, morning and evening). Earlier: v1.1.1 (ALERTS-3, launcher v12.209: Lex can use Alerts; the Mandolin row is shown to Pete only). Earlier: v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
  * Phone alerts screen for the launcher (Pete only for now). Loaded on demand the first time Alerts is opened, and once after sign-in
  * on a device where alerts are already on (to re-create the push subscription if the system dropped it).
  * Talks to: table pal_alerts (records settings, sub_<id>) through PalSync.sbFetch; Edge Function pal-alerts (actions vapid, test).
@@ -19,8 +19,8 @@
   function uid() { return window.PalSync && window.PalSync.getUserId && window.PalSync.getUserId(); }
 
   /* ---- settings (same shape as the server's defaults in supabase/functions/pal-alerts/logic.ts) ---- */
-  var DEFAULTS = { tz: 'Europe/London', details: true, mandolin: { on: true, time: '19:00' }, fpl: { on: true, h24: true, h2: true }, house: { on: true, time: '09:00' }, daily: { on: true, time: '07:30' }, food: { on: true, time: '08:00' }, healthAm: { on: true, time: '08:30' }, healthPm: { on: true, time: '20:30' }, cal: { on: false, mins: 15 } };
-  function merge(saved) { var s = JSON.parse(JSON.stringify(DEFAULTS)); if (!saved) return s; ['mandolin', 'house', 'daily', 'food', 'healthAm', 'healthPm', 'fpl', 'cal'].forEach(function (k) { if (saved[k] && typeof saved[k] === 'object') Object.keys(saved[k]).forEach(function (f) { s[k][f] = saved[k][f]; }); }); if (typeof saved.details === 'boolean') s.details = saved.details; return s; }
+  var DEFAULTS = { tz: 'Europe/London', details: true, mandolin: { on: true, time: '19:00' }, fpl: { on: true, h24: true, h2: true }, house: { on: true, time: '09:00' }, daily: { on: true, time: '07:30' }, food: { on: true, time: '08:00' }, healthAm: { on: true, time: '08:30' }, healthPm: { on: true, time: '20:30' }, healthE1: { on: false, time: '12:30' }, healthE2: { on: false, time: '16:00' }, healthE3: { on: false, time: '22:00' }, cal: { on: false, mins: 15 } };
+  function merge(saved) { var s = JSON.parse(JSON.stringify(DEFAULTS)); if (!saved) return s; ['mandolin', 'house', 'daily', 'food', 'healthAm', 'healthPm', 'healthE1', 'healthE2', 'healthE3', 'fpl', 'cal'].forEach(function (k) { if (saved[k] && typeof saved[k] === 'object') Object.keys(saved[k]).forEach(function (f) { s[k][f] = saved[k][f]; }); }); if (typeof saved.details === 'boolean') s.details = saved.details; return s; }
   function rest(path, method, body, extra) { return window.PalSync.sbFetch(path, method, body, extra); }
   function loadSettings() {
     return rest('/pal_alerts?user_id=eq.' + uid() + '&record_key=eq.settings&select=data', 'GET').then(function (r) { return r.ok ? r.json() : []; }).then(function (a) { settings = merge(a[0] && a[0].data); return settings; }).catch(function () { settings = merge(null); return settings; });
@@ -102,6 +102,9 @@
     { key: 'food', kind: 'food', id: 'Food', title: 'Food reminders', desc: 'Reminders due today (on a meal or with no meal).', time: true },
     { key: 'healthAm', kind: 'healthAm', id: 'HealthAm', title: 'Health data, morning', desc: 'A nudge to send your health data. Opens Gym on Health. No figures in the alert. Skipped if data arrived in the last 2 hours.', time: true, peteOnly: true },
     { key: 'healthPm', kind: 'healthPm', id: 'HealthPm', title: 'Health data, evening', desc: 'The same nudge in the evening.', time: true, peteOnly: true },
+    { key: 'healthE1', kind: 'healthE1', id: 'HealthE1', title: 'Health data, extra 1', desc: 'An extra nudge to send your health data, at a time you choose. Off until you turn it on.', time: true, peteOnly: true },
+    { key: 'healthE2', kind: 'healthE2', id: 'HealthE2', title: 'Health data, extra 2', desc: 'Another extra nudge.', time: true, peteOnly: true },
+    { key: 'healthE3', kind: 'healthE3', id: 'HealthE3', title: 'Health data, extra 3', desc: 'A third extra nudge.', time: true, peteOnly: true },
     { key: 'daily', kind: 'daily', id: 'Daily', title: 'Daily list', desc: 'Today\'s calendar events, Food reminders and put-backs in one alert. Nothing on today: no alert.', time: true }
   ];
   function specCard(x, dev) {

@@ -43,5 +43,10 @@ t('health reminders: Pete only, defaults, fresh-data skip, no figures', () => {
   assert.ok(healthFresh('2027-01-02T07:00:00Z', at)); assert.ok(!healthFresh('2027-01-02T06:00:00Z', at)); assert.ok(!healthFresh(null, at)); assert.ok(!healthFresh('2027-01-02T09:00:00Z', at));
   const p = healthPayload(); assert.equal(p.title, 'Send your health data'); assert.deepEqual(p.open, { app: 'gym', view: 'health' }); assert.ok(!/\d/.test(p.body));
 });
+t('extra health times: off by default, own time, bad time falls back', () => {
+  assert.equal(DEFAULTS.healthE1.on, false); assert.equal(DEFAULTS.healthE3.time, '22:00');
+  const m = mergeSettings({ healthE2: { on: true, time: '15:15' }, healthE1: { on: true, time: '25:00' } });
+  assert.equal(m.healthE2.on, true); assert.equal(m.healthE2.time, '15:15'); assert.equal(m.healthE1.time, '12:30'); assert.equal(m.healthE3.on, false);
+});
 t('mandolin alert is Pete only', () => { assert.ok(mandolinAllowed('d3203136-833d-405b-9a48-13d7045df4fd')); assert.ok(!mandolinAllowed('0e5607ff-7bc8-420e-92c6-fa82b680a0f0')); assert.ok(!mandolinAllowed('')); });
 console.log(n + ' passed');
