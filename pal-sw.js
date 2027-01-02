@@ -42,7 +42,7 @@ self.addEventListener('fetch', function (e) {
       saved().then(function (r) { if (settled) return; if (r) { settled = true; resolve(r); } else if (last) { settled = true; resolve(Response.error()); } });
     }
     var timer = setTimeout(function () { useSaved(false); }, SLOW_MS);
-    var net = fetch(req).then(function (r) {
+    var net = fetch(req, { cache: 'no-cache' }).then(function (r) {   /* VER-CACHE (v12.203): always ask the server whether the page changed (a 304 is tiny). The site says max-age=600, so a plain fetch could hand back a 10-minute-old page and then save it as the offline copy. */
       clearTimeout(timer);
       if (r && r.ok && r.type === 'basic') { var copy = r.clone(); caches.open(CACHE).then(function (c) { return c.put(key, copy); }).catch(function () {}); }
       if (!settled) { settled = true; resolve(r); }
