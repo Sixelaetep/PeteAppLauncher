@@ -1,5 +1,4 @@
-// pal-health-ingest (v1.0): receives the daily Apple Health Shortcut, keeps the last 30 raw bodies in health_raw while the format settles,
-// and saves one private row per day in health_daily (sleep figures per night, steps, weight, resting-ish heart average). Re-sending a day overwrites its figures.
+// pal-health-ingest (v1.1): receives the daily Apple Health Shortcut and saves one private row per day in health_daily (sleep figures per night, steps, weight, average heart rate). Re-sending a day overwrites its figures.
 // Secrets: HEALTH_INGEST_KEY (header x-health-key), CURVE_USER_ID (owner; HEALTH_USER_ID wins if set). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
 // Private data: never log values.
 import { sleepNights, dayFigures, lines } from './logic.ts';
@@ -29,11 +28,6 @@ Deno.serve(async (req) => {
   if (!KEY || !USER || !safeEq(req.headers.get('x-health-key') || '', KEY)) return json({ status: 'error', error: 'unauthorised' }, 401);
   let text = ''; let body: Record<string, unknown>;
   try { text = await req.text(); body = JSON.parse(text); } catch { body = { _notJson: text.slice(0, 20000) }; }
-  try {
-    await rest('health_raw', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: USER, body }) });
-    const old = await rest(`health_raw?user_id=eq.${USER}&select=id&order=id.desc&offset=30&limit=100`) as { id: number }[];
-    if (old.length) await rest(`health_raw?id=in.(${old.map(o => o.id).join(',')})`, { method: 'DELETE' });
-  } catch (_e) { /* the raw copy is only a checking aid */ }
   try {
     const out: Record<string, unknown> = { status: 'ok', nights: 0, days: 0 };
     const st = lines(body.sleep_start);
