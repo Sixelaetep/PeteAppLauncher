@@ -1,14 +1,14 @@
-/* pal-alerts.js v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
+/* pal-alerts.js v1.1.1 (ALERTS-3, launcher v12.209: Lex can use Alerts; the Mandolin row is shown to Pete only). Earlier: v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
  * Phone alerts screen for the launcher (Pete only for now). Loaded on demand the first time Alerts is opened, and once after sign-in
  * on a device where alerts are already on (to re-create the push subscription if the system dropped it).
  * Talks to: table pal_alerts (records settings, sub_<id>) through PalSync.sbFetch; Edge Function pal-alerts (actions vapid, test).
- * Host (from the launcher): { token(), toast(msg), cfg: { SB_URL, SB_KEY }, mandolin() -> '' | 'done' | 'missed' | null (today's Mandolin state) }
+ * Host (from the launcher): { token(), toast(msg), cfg: { SB_URL, SB_KEY }, isPete, mandolin() -> '' | 'done' | 'missed' | null (today's Mandolin state) }
  * Alert types: Mandolin practice, FPL deadlines (24 h and 2 h before), House put-backs, Food reminders, daily list. Calendar event starts are not built (off by default).
  */
 (function () {
   'use strict';
   if (window.PalAlerts) return;
-  var VERSION = '1.1.0', FLAG = 'pal_alerts_dev', SEEN = 'pal_alerts_sub_seen';
+  var VERSION = '1.1.1', FLAG = 'pal_alerts_dev', SEEN = 'pal_alerts_sub_seen';
   var host = null, settings = null, saveT = null;
 
   function supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
@@ -128,18 +128,18 @@
     else d = '<p><b>This device cannot receive alerts.</b> It needs iOS 16.4 or later (or a current Mac browser).</p>';
     p.innerHTML = '<div class="alh"><h2>Alerts</h2><button type="button" class="alb" id="alClose">Close</button></div>' +
       '<div class="alc">' + d + (msg ? '<p id="alMsg"><b>' + esc(msg) + '</b></p>' : '') + '</div>' +
-      '<div class="alc"><div class="alr"><span><b>Mandolin practice</b><p style="margin:0">One alert at this time if today is not ticked or logged.</p></span>' + sw('alMandOn', s.mandolin.on, 'Mandolin practice alert') + '</div>' +
+      (host.isPete ? (      '<div class="alc"><div class="alr"><span><b>Mandolin practice</b><p style="margin:0">One alert at this time if today is not ticked or logged.</p></span>' + sw('alMandOn', s.mandolin.on, 'Mandolin practice alert') + '</div>' +
       '<div class="alr"><span>Time</span><input type="time" id="alMandTime" value="' + esc(s.mandolin.time) + '"></div>' +
       '<p id="alNext"><b>' + esc(nextText()) + '</b></p>' +
-      (dev.state === 'on' ? '<div class="alr"><span>See it without waiting</span><button type="button" class="alb" id="alMandNow">Send the Mandolin alert now</button></div>' : '') + '</div>' +
+      (dev.state === 'on' ? '<div class="alr"><span>See it without waiting</span><button type="button" class="alb" id="alMandNow">Send the Mandolin alert now</button></div>' : '') + '</div>') : '') +
       '<div class="alc"><div class="alr"><span><b>Show details on the lock screen</b><p style="margin:0">Off: the alert just says Reminder.</p></span>' + sw('alDetails', s.details, 'Show details on the lock screen') + '</div></div>' +
       SPECS.map(function (x) { return specCard(x, dev); }).join('');
     function $(i) { return document.getElementById(i); }
     $('alClose').onclick = close;
     SPECS.forEach(wireSpec);
-    $('alMandOn').onclick = function () { settings.mandolin.on = !settings.mandolin.on; setSw(this, settings.mandolin.on); $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); };
+    if ($('alMandOn')) $('alMandOn').onclick = function () { settings.mandolin.on = !settings.mandolin.on; setSw(this, settings.mandolin.on); $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); };
     $('alDetails').onclick = function () { settings.details = !settings.details; setSw(this, settings.details); saveSettings(); };
-    $('alMandTime').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { settings.mandolin.time = this.value; $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); } };
+    if ($('alMandTime')) $('alMandTime').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { settings.mandolin.time = this.value; $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); } };
     if ($('alMandNow')) $('alMandNow').onclick = function () { var b = this; b.disabled = true; upsert('settings', settings).then(function () { return fn('test', { kind: 'mandolin' }); }).then(function (r) { refresh(r.sent > 0 ? 'Sent. It should arrive in a few seconds; tap it to open Mandolin.' : 'No device accepted the alert. Turn alerts off and on again here.'); }, function () { refresh('Could not send it. Try again in a moment.'); }); };
     if ($('alOn')) $('alOn').onclick = function () { this.disabled = true; enableDevice().then(function () { return refresh('Alerts are on for this device. Tap "Send a test alert".'); }, function (e) { refresh(e && e.message === 'denied' ? 'Not allowed: notifications were declined.' : 'Could not turn alerts on. Try again in a moment.'); }); };
     if ($('alOff')) $('alOff').onclick = function () { this.disabled = true; disableDevice().then(function () { return refresh('Alerts are off for this device.'); }, function () { refresh('Could not turn alerts off.'); }); };

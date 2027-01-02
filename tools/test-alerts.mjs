@@ -1,6 +1,6 @@
 // Tests for pal-alerts logic: node --experimental-strip-types tools/test-alerts.mjs
 import assert from 'node:assert/strict';
-import { mergeSettings, londonNow, dueDaily, mandolinNeeded, mandolinPayload, toMin, DEFAULTS, londonMidnight, londonHM, fplDue, nextFplEvent, fplPayload, houseDue, housePayload, foodDue, foodPayload, summariseEvents, dailyPayload } from '../supabase/functions/pal-alerts/logic.ts';
+import { mergeSettings, londonNow, dueDaily, mandolinNeeded, mandolinPayload, toMin, DEFAULTS, mandolinAllowed, londonMidnight, londonHM, fplDue, nextFplEvent, fplPayload, houseDue, housePayload, foodDue, foodPayload, summariseEvents, dailyPayload } from '../supabase/functions/pal-alerts/logic.ts';
 let n = 0; const t = (name, f) => { f(); n++; console.log('ok', name); };
 t('defaults when nothing saved', () => assert.deepEqual(mergeSettings(null), DEFAULTS));
 t('saved values win, bad ones fall back', () => { const s = mergeSettings({ mandolin: { on: false, time: '21:15' }, house: { time: '25:00' }, details: false, cal: { mins: 7 } }); assert.equal(s.mandolin.on, false); assert.equal(s.mandolin.time, '21:15'); assert.equal(s.house.time, '09:00'); assert.equal(s.details, false); assert.equal(s.cal.mins, 15); });
@@ -35,4 +35,5 @@ t('events: BST times, all-day, cancelled and declined skipped, sorted', () => { 
 t('daily: nothing to say means no alert', () => assert.equal(dailyPayload({ events: { allDay: [], timed: [] }, food: { today: [], late: [] }, house: { today: [], late: [] } }, true), null));
 t('daily: summary and details, and generic when hidden', () => { const x = { events: summariseEvents(GE), food: { today: ['a'], late: ['b'] }, house: { today: [IT[0]], late: [] } }; const p = dailyPayload(x, true); assert.equal(p.title, 'Today: 3 events, 2 reminders, 1 to put back'); assert.ok(p.body.startsWith('All day: Birthday. 07:00 Earlier. 09:30 Dentist')); assert.ok(p.body.includes('1 late reminder')); const g = dailyPayload(x, false); assert.equal(g.title, 'Your day'); assert.equal(g.body, 'You have 6 things today. Tap to open.'); });
 t('daily: calendar unavailable still lists the rest', () => { const p = dailyPayload({ events: null, food: { today: ['a'], late: [] }, house: { today: [], late: [] } }, true); assert.equal(p.title, 'Today: 1 reminder'); });
+t('mandolin alert is Pete only', () => { assert.ok(mandolinAllowed('d3203136-833d-405b-9a48-13d7045df4fd')); assert.ok(!mandolinAllowed('0e5607ff-7bc8-420e-92c6-fa82b680a0f0')); assert.ok(!mandolinAllowed('')); });
 console.log(n + ' passed');

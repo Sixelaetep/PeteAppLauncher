@@ -1,5 +1,8 @@
 // pal-alerts logic (ALERTS-1): pure functions, no network. Tested by tools/test-alerts.mjs.
 export const TZ = 'Europe/London';
+// Mandolin is Pete's only: its alert is never sent to, or sampled for, anyone else (whatever their settings say). These ids are already in the public repo (shared-table policies).
+export const MANDOLIN_USERS = ['d3203136-833d-405b-9a48-13d7045df4fd'];
+export const mandolinAllowed = (uid: string) => MANDOLIN_USERS.includes(uid);
 export const WINDOW_MIN = 10;   // an alert up to 10 minutes late still goes; older timed alerts are dropped
 
 export interface Settings {

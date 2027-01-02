@@ -2,10 +2,11 @@
 // Actions: run (every minute, from pg_cron; header x-alerts-key), vapid and test (signed-in user's token). verify_jwt is OFF because the scheduler has no user token;
 // run checks the key held in pal_alerts_private, the other actions check the token themselves.
 // Tables: pal_alerts (settings, sub_<id>, sent_<key>), pal_alerts_private (push keys, cron_key; server only). Push keys are made here on first use.
+// v1.3 (2 Jan 2027): the Mandolin alert and its sample are Pete only (mandolinAllowed in logic.ts); the other alerts are per person: each person's own subscription, settings and (for the daily list) own Google login.
 // v1.2 (ALERTS-2, 2 Jan 2027): also FPL deadlines (ff_api_cache bootstrap), House put-backs (pal_house), Food reminders (pal_larder), and a daily list with today's Google Calendar events (server-held login in pal_google_auth). Everything is read only. test accepts kind fpl, house, food, daily.
 // v1.1 (2 Jan 2027): test can send the real Mandolin alert on request (kind 'mandolin'). Release 1 sends the Mandolin reminder only. Reads pal_mandolin (never writes it). See supabase/CHANGELOG.md.
 import webpush from 'npm:web-push@3.6.7';
-import { dailyPayload, dueDaily, foodDue, foodPayload, fplDue, fplPayload, houseDue, housePayload, londonMidnight, londonNow, mandolinNeeded, mandolinPayload, mergeSettings, nextFplEvent, summariseEvents } from './logic.ts';
+import { mandolinAllowed, dailyPayload, dueDaily, foodDue, foodPayload, fplDue, fplPayload, houseDue, housePayload, londonMidnight, londonNow, mandolinNeeded, mandolinPayload, mergeSettings, nextFplEvent, summariseEvents } from './logic.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -93,7 +94,7 @@ async function dailyFor(uid: string, date: string, details: boolean) {
 async function sample(uid: string, kind: string): Promise<{ payload?: unknown; note?: string }> {
   const sr = await rows(`pal_alerts?user_id=eq.${uid}&record_key=eq.settings&select=data`);
   const s = mergeSettings(sr[0] && sr[0].data), now = londonNow(new Date()), at = new Date();
-  if (kind === 'mandolin') return { payload: mandolinPayload(s.details) };
+  if (kind === 'mandolin') return mandolinAllowed(uid) ? { payload: mandolinPayload(s.details) } : { note: 'Not available.' };
   if (kind === 'fpl') { const ev = nextFplEvent(await fplEvents(), at); return ev ? { payload: fplPayload(ev, '2h', s.details) } : { note: 'No upcoming deadline found.' }; }
   if (kind === 'house') { const h = houseDue(await houseItems(), now.date), l = h.today.concat(h.late); return l.length ? { payload: housePayload(l, s.details) } : { note: 'Nothing is due back today or late.' }; }
   if (kind === 'food') { const f = foodDue(await foodWeeks(now.date), now.date), l = f.today.concat(f.late); return l.length ? { payload: foodPayload(l, s.details) } : { note: 'No Food reminders are due today or late.' }; }
@@ -110,7 +111,7 @@ async function run(dry: boolean, at: Date) {
     const sr = await rows(`pal_alerts?user_id=eq.${uid}&record_key=eq.settings&select=data`);
     const s = mergeSettings(sr[0] && sr[0].data);
     // Mandolin practice
-    if (s.mandolin.on && dueDaily(s.mandolin.time, now.min)) {
+    if (mandolinAllowed(uid) && s.mandolin.on && dueDaily(s.mandolin.time, now.min)) {
       const day = (await rows(`pal_mandolin?user_id=eq.${uid}&record_key=eq.day_${now.date}&select=data`))[0];
       const sess = (await rows(`pal_mandolin?user_id=eq.${uid}&record_key=like.sess_*&data-%3E%3Edate=eq.${now.date}&select=data`)).map((x) => x.data);
       if (mandolinNeeded(day && day.data, sess, now.date)) {
