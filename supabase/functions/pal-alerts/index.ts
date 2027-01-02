@@ -2,9 +2,10 @@
 // Actions: run (every minute, from pg_cron; header x-alerts-key), vapid and test (signed-in user's token). verify_jwt is OFF because the scheduler has no user token;
 // run checks the key held in pal_alerts_private, the other actions check the token themselves.
 // Tables: pal_alerts (settings, sub_<id>, sent_<key>), pal_alerts_private (push keys, cron_key; server only). Push keys are made here on first use.
+// v1.2 (ALERTS-2, 2 Jan 2027): also FPL deadlines (ff_api_cache bootstrap), House put-backs (pal_house), Food reminders (pal_larder), and a daily list with today's Google Calendar events (server-held login in pal_google_auth). Everything is read only. test accepts kind fpl, house, food, daily.
 // v1.1 (2 Jan 2027): test can send the real Mandolin alert on request (kind 'mandolin'). Release 1 sends the Mandolin reminder only. Reads pal_mandolin (never writes it). See supabase/CHANGELOG.md.
 import webpush from 'npm:web-push@3.6.7';
-import { dueDaily, londonNow, mandolinNeeded, mandolinPayload, mergeSettings } from './logic.ts';
+import { dailyPayload, dueDaily, foodDue, foodPayload, fplDue, fplPayload, houseDue, housePayload, londonMidnight, londonNow, mandolinNeeded, mandolinPayload, mergeSettings, nextFplEvent, summariseEvents } from './logic.ts';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -62,6 +63,44 @@ async function claim(uid: string, key: string): Promise<boolean> {
 }
 async function unclaim(uid: string, key: string) { await rest(`pal_alerts?user_id=eq.${uid}&record_key=eq.${encodeURIComponent(key)}`, { method: 'DELETE' }); }
 
+const GCID = Deno.env.get('GOOGLE_CLIENT_ID') || '417857203939-6novvttk4q4bp72e2nk6j21d4f5jbsoi.apps.googleusercontent.com';
+const GSECRET = Deno.env.get('GOOGLE_CLIENT_SECRET') || '';
+const addDaysIso = (date: string, n: number) => new Date(Date.parse(date + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+async function fplEvents(): Promise<any[]> { const a = await rows('ff_api_cache?route=eq.bootstrap&select=events:payload-%3Eevents'); return a[0] && Array.isArray(a[0].events) ? a[0].events : []; }
+async function houseItems(): Promise<any[]> { return (await rows('pal_house?record_key=like.item_*&select=data')).map((r) => r.data); }
+async function foodWeeks(date: string): Promise<any[]> { return (await rows(`pal_larder?record_key=gte.week_${addDaysIso(date, -28)}&record_key=lte.week_${addDaysIso(date, 7)}&select=data`)).map((r) => r.data); }
+// Today's events from the user's main Google calendar using the login the server holds. null = not reachable (not linked, revoked or Google down): the daily list then leaves calendar out.
+async function googleToday(uid: string, date: string): Promise<{ allDay: string[]; timed: { time: string; title: string }[] } | null> {
+  try {
+    if (!GSECRET) return null;
+    const row = (await rows(`pal_google_auth?user_id=eq.${uid}&select=refresh_token`))[0];
+    if (!row) return null;
+    const tr = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: GCID, client_secret: GSECRET, refresh_token: row.refresh_token, grant_type: 'refresh_token' }) });
+    const tj = await tr.json().catch(() => ({}));
+    if (!tr.ok || !tj.access_token) return null;
+    const q = new URLSearchParams({ timeMin: londonMidnight(date).toISOString(), timeMax: londonMidnight(addDaysIso(date, 1)).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '50', fields: 'items(summary,status,start,attendees(self,responseStatus))' });
+    const er = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${q}`, { headers: { Authorization: `Bearer ${tj.access_token}` } });
+    if (!er.ok) return null;
+    const ej = await er.json().catch(() => null);
+    return ej ? summariseEvents(ej.items || []) : null;
+  } catch { return null; }
+}
+async function dailyFor(uid: string, date: string, details: boolean) {
+  const [events, weeks, items] = await Promise.all([googleToday(uid, date), foodWeeks(date), houseItems()]);
+  return dailyPayload({ events, food: foodDue(weeks, date), house: houseDue(items, date) }, details);
+}
+// "Send a sample now": the real content from live data, ignoring the time and the sent markers. { payload } or { note } when there is nothing to show.
+async function sample(uid: string, kind: string): Promise<{ payload?: unknown; note?: string }> {
+  const sr = await rows(`pal_alerts?user_id=eq.${uid}&record_key=eq.settings&select=data`);
+  const s = mergeSettings(sr[0] && sr[0].data), now = londonNow(new Date()), at = new Date();
+  if (kind === 'mandolin') return { payload: mandolinPayload(s.details) };
+  if (kind === 'fpl') { const ev = nextFplEvent(await fplEvents(), at); return ev ? { payload: fplPayload(ev, '2h', s.details) } : { note: 'No upcoming deadline found.' }; }
+  if (kind === 'house') { const h = houseDue(await houseItems(), now.date), l = h.today.concat(h.late); return l.length ? { payload: housePayload(l, s.details) } : { note: 'Nothing is due back today or late.' }; }
+  if (kind === 'food') { const f = foodDue(await foodWeeks(now.date), now.date), l = f.today.concat(f.late); return l.length ? { payload: foodPayload(l, s.details) } : { note: 'No Food reminders are due today or late.' }; }
+  if (kind === 'daily') { const p = await dailyFor(uid, now.date, s.details); return p ? { payload: p } : { note: 'Nothing on today (no events, reminders or put-backs).' }; }
+  return { note: 'Unknown sample.' };
+}
+
 async function run(dry: boolean, at: Date) {
   const subRows = await rows('pal_alerts?record_key=like.sub_*&select=user_id');
   const users = [...new Set(subRows.map((r) => r.user_id as string))];
@@ -78,6 +117,40 @@ async function run(dry: boolean, at: Date) {
         const key = `sent_mandolin_${now.date}`, payload = mandolinPayload(s.details);
         if (dry) plan.push({ uid: uid.slice(0, 8), kind: 'mandolin', key, payload });
         else if (await claim(uid, key)) { const r = await sendTo(uid, payload); if (r.sent === 0) await unclaim(uid, key); plan.push({ uid: uid.slice(0, 8), kind: 'mandolin', key, ...r }); }
+      }
+    }
+    // FPL deadlines (24 h / 2 h before; a moved deadline is a new key, so it alerts at its new time only)
+    if (s.fpl.on) {
+      for (const d of fplDue(await fplEvents(), s.fpl, at)) {
+        const key = `sent_fpl_${d.ev.id}_${d.lead}_${d.deadline.getTime()}`, payload = fplPayload(d.ev, d.lead, s.details);
+        if (dry) plan.push({ uid: uid.slice(0, 8), kind: 'fpl', key, payload });
+        else if (await claim(uid, key)) { const r = await sendTo(uid, payload); if (r.sent === 0) await unclaim(uid, key); plan.push({ uid: uid.slice(0, 8), kind: 'fpl', key, ...r }); }
+      }
+    }
+    // House put-backs due today
+    if (s.house.on && dueDaily(s.house.time, now.min)) {
+      const h = houseDue(await houseItems(), now.date);
+      if (h.today.length) {
+        const key = `sent_house_${now.date}`, payload = housePayload(h.today, s.details);
+        if (dry) plan.push({ uid: uid.slice(0, 8), kind: 'house', key, payload });
+        else if (await claim(uid, key)) { const r = await sendTo(uid, payload); if (r.sent === 0) await unclaim(uid, key); plan.push({ uid: uid.slice(0, 8), kind: 'house', key, ...r }); }
+      }
+    }
+    // Food reminders due today
+    if (s.food.on && dueDaily(s.food.time, now.min)) {
+      const f = foodDue(await foodWeeks(now.date), now.date);
+      if (f.today.length) {
+        const key = `sent_food_${now.date}`, payload = foodPayload(f.today, s.details);
+        if (dry) plan.push({ uid: uid.slice(0, 8), kind: 'food', key, payload });
+        else if (await claim(uid, key)) { const r = await sendTo(uid, payload); if (r.sent === 0) await unclaim(uid, key); plan.push({ uid: uid.slice(0, 8), kind: 'food', key, ...r }); }
+      }
+    }
+    // Daily list
+    if (s.daily.on && dueDaily(s.daily.time, now.min)) {
+      const payload = await dailyFor(uid, now.date, s.details), key = `sent_daily_${now.date}`;
+      if (payload) {
+        if (dry) plan.push({ uid: uid.slice(0, 8), kind: 'daily', key, payload });
+        else if (await claim(uid, key)) { const r = await sendTo(uid, payload); if (r.sent === 0) await unclaim(uid, key); plan.push({ uid: uid.slice(0, 8), kind: 'daily', key, ...r }); }
       }
     }
   }
@@ -108,9 +181,10 @@ Deno.serve(async (req) => {
     if (action === 'vapid') return json({ publicKey: (await vapid()).publicKey });
     if (action === 'test') {
       let payload: unknown = { title: 'Alerts are on', body: 'This is a test alert from Pete Apps.', tag: 'test', open: null };
-      if (b.kind === 'mandolin') {   // v1.1: send the real Mandolin alert now, whatever today's state (to test the look and the tap)
-        const sr = await rows(`pal_alerts?user_id=eq.${uid}&record_key=eq.settings&select=data`);
-        payload = mandolinPayload(mergeSettings(sr[0] && sr[0].data).details);
+      if (typeof b.kind === 'string' && b.kind) {   // a sample of the real alert from live data, whatever the time or state
+        const x = await sample(uid, b.kind);
+        if (!x.payload) return json({ sent: 0, subs: 0, note: x.note || 'Nothing to send.' });
+        payload = x.payload;
       }
       return json(await sendTo(uid, payload));
     }

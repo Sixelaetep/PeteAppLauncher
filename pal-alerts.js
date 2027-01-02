@@ -1,14 +1,14 @@
-/* pal-alerts.js v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
+/* pal-alerts.js v1.1.0 (ALERTS-2, launcher v12.208: FPL deadlines, House put-backs, Food reminders and the daily list, each with a switch, a time and Send a sample now). Earlier: v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
  * Phone alerts screen for the launcher (Pete only for now). Loaded on demand the first time Alerts is opened, and once after sign-in
  * on a device where alerts are already on (to re-create the push subscription if the system dropped it).
  * Talks to: table pal_alerts (records settings, sub_<id>) through PalSync.sbFetch; Edge Function pal-alerts (actions vapid, test).
  * Host (from the launcher): { token(), toast(msg), cfg: { SB_URL, SB_KEY }, mandolin() -> '' | 'done' | 'missed' | null (today's Mandolin state) }
- * Release 1: one alert type (Mandolin practice). The other types are stored with defaults in the same settings record for the next release.
+ * Alert types: Mandolin practice, FPL deadlines (24 h and 2 h before), House put-backs, Food reminders, daily list. Calendar event starts are not built (off by default).
  */
 (function () {
   'use strict';
   if (window.PalAlerts) return;
-  var VERSION = '1.0.1', FLAG = 'pal_alerts_dev', SEEN = 'pal_alerts_sub_seen';
+  var VERSION = '1.1.0', FLAG = 'pal_alerts_dev', SEEN = 'pal_alerts_sub_seen';
   var host = null, settings = null, saveT = null;
 
   function supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
@@ -96,6 +96,28 @@
   function close() { var o = document.getElementById('alOverlay'); if (o) o.classList.remove('open'); }
   function sw(id, on, label) { return '<span class="alsws"><span class="alsl' + (on ? ' on' : '') + '" id="' + id + 'L">' + (on ? 'On' : 'Off') + '</span><button type="button" class="alsw" id="' + id + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"></button></span>'; }
   function setSw(b, on) { b.setAttribute('aria-checked', on ? 'true' : 'false'); var l = document.getElementById(b.id + 'L'); if (l) { l.textContent = on ? 'On' : 'Off'; l.className = 'alsl' + (on ? ' on' : ''); } }
+  var SPECS = [
+    { key: 'fpl', kind: 'fpl', id: 'Fpl', title: 'FPL deadlines', desc: 'Before the gameweek locks.', subs: [['h24', '24 hours before'], ['h2', '2 hours before']] },
+    { key: 'house', kind: 'house', id: 'House', title: 'House put-backs', desc: 'On the day a checked-out thing is due back.', time: true },
+    { key: 'food', kind: 'food', id: 'Food', title: 'Food reminders', desc: 'Reminders due today (on a meal or with no meal).', time: true },
+    { key: 'daily', kind: 'daily', id: 'Daily', title: 'Daily list', desc: 'Today\'s calendar events, Food reminders and put-backs in one alert. Nothing on today: no alert.', time: true }
+  ];
+  function specCard(x, dev) {
+    var c = settings[x.key], h = '<div class="alc"><div class="alr"><span><b>' + x.title + '</b><p style="margin:0">' + x.desc + '</p></span>' + sw('al' + x.id + 'On', c.on, x.title) + '</div>';
+    if (x.time) h += '<div class="alr"><span>Time</span><input type="time" id="al' + x.id + 'Time" value="' + esc(c.time) + '"></div>';
+    (x.subs || []).forEach(function (u) { h += '<div class="alr"><span>' + u[1] + '</span>' + sw('al' + x.id + u[0], c[u[0]], x.title + ' ' + u[1]) + '</div>'; });
+    if (dev.state === 'on') h += '<div class="alr"><span>See it without waiting</span><button type="button" class="alb" id="al' + x.id + 'Now">Send a sample now</button></div>';
+    return h + '</div>';
+  }
+  function wireSpec(x) {
+    function $(i) { return document.getElementById(i); }
+    var c = settings[x.key];
+    $('al' + x.id + 'On').onclick = function () { c.on = !c.on; setSw(this, c.on); saveSettings(); };
+    if (x.time) $('al' + x.id + 'Time').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { c.time = this.value; saveSettings(); } };
+    (x.subs || []).forEach(function (u) { $('al' + x.id + u[0]).onclick = function () { c[u[0]] = !c[u[0]]; setSw(this, c[u[0]]); saveSettings(); }; });
+    var b = $('al' + x.id + 'Now');
+    if (b) b.onclick = function () { b.disabled = true; upsert('settings', settings).then(function () { return fn('test', { kind: x.kind }); }).then(function (r) { refresh(r.sent > 0 ? 'Sample sent. It should arrive in a few seconds; tap it to open the app.' : (r.note || 'No device accepted the alert. Turn alerts off and on again here.')); }, function () { refresh('Could not send it. Try again in a moment.'); }); };
+  }
   function render(dev, msg) {
     var p = document.getElementById('alPanel'); if (!p) return;
     var d = '', s = settings;
@@ -111,9 +133,10 @@
       '<p id="alNext"><b>' + esc(nextText()) + '</b></p>' +
       (dev.state === 'on' ? '<div class="alr"><span>See it without waiting</span><button type="button" class="alb" id="alMandNow">Send the Mandolin alert now</button></div>' : '') + '</div>' +
       '<div class="alc"><div class="alr"><span><b>Show details on the lock screen</b><p style="margin:0">Off: the alert just says Reminder.</p></span>' + sw('alDetails', s.details, 'Show details on the lock screen') + '</div></div>' +
-      '<div class="alc"><p>Coming next: FPL deadlines, House put-backs, Food reminders and a daily list of the day. The times are kept here too.</p></div>';
+      SPECS.map(function (x) { return specCard(x, dev); }).join('');
     function $(i) { return document.getElementById(i); }
     $('alClose').onclick = close;
+    SPECS.forEach(wireSpec);
     $('alMandOn').onclick = function () { settings.mandolin.on = !settings.mandolin.on; setSw(this, settings.mandolin.on); $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); };
     $('alDetails').onclick = function () { settings.details = !settings.details; setSw(this, settings.details); saveSettings(); };
     $('alMandTime').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { settings.mandolin.time = this.value; $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); } };

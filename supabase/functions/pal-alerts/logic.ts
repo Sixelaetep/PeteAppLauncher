@@ -58,3 +58,113 @@ export function mandolinNeeded(dayRecord: any, sessions: any[], date: string): b
 export function mandolinPayload(details: boolean) {
   return { title: details ? 'Practise mandolin' : 'Reminder', body: details ? 'Not done yet today. Tap to open Mandolin.' : 'Tap to open.', tag: 'mandolin', open: { app: 'mandolin', view: 'practise' } };
 }
+
+// ───────── Release 2 (ALERTS-2): FPL deadlines, House put-backs, Food reminders, daily list ─────────
+const clip = (s: unknown, n = 40) => { const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '\u2026' : t; };
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+// The instant London's clock shows 00:00 on `date` (tries both offsets, so BST and GMT both work).
+export function londonMidnight(date: string): Date {
+  const base = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10));
+  for (const off of [0, -60, 60]) { const d = new Date(base + off * 60000); const n = londonNow(d); if (n.date === date && n.min === 0) return d; }
+  return new Date(base);
+}
+export function londonHM(d: Date): string { const n = londonNow(d); return `${String(Math.floor(n.min / 60)).padStart(2, '0')}:${String(n.min % 60).padStart(2, '0')}`; }
+export function londonDayHM(d: Date): string { const day = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'short' }).format(d); return `${day} ${londonHM(d)}`; }
+
+// FPL: which deadline alerts are due now? events = [{id,name,deadline_time}]. Lead 24 h and/or 2 h; an alert is due from (deadline - lead) for WINDOW_MIN minutes and never once the deadline has passed.
+export function fplDue(events: any[], s: Settings['fpl'], at: Date): { ev: any; lead: '24h' | '2h'; deadline: Date }[] {
+  const out: { ev: any; lead: '24h' | '2h'; deadline: Date }[] = [];
+  if (!s.on) return out;
+  for (const ev of events || []) {
+    if (!ev || !ev.deadline_time) continue;
+    const dl = new Date(ev.deadline_time); if (isNaN(dl.getTime()) || dl.getTime() <= at.getTime()) continue;
+    for (const [lead, h, on] of [['24h', 24, s.h24], ['2h', 2, s.h2]] as const) {
+      if (!on) continue;
+      const from = dl.getTime() - h * 3600000, t = at.getTime();
+      if (t >= from && t < from + WINDOW_MIN * 60000) out.push({ ev, lead, deadline: dl });
+    }
+  }
+  return out;
+}
+export function nextFplEvent(events: any[], at: Date): any | null {
+  const f = (events || []).filter((e) => e && e.deadline_time && new Date(e.deadline_time).getTime() > at.getTime()).sort((a, b) => +new Date(a.deadline_time) - +new Date(b.deadline_time));
+  return f[0] || null;
+}
+export function fplPayload(ev: any, lead: '24h' | '2h', details: boolean) {
+  const dl = new Date(ev.deadline_time), name = clip(ev.name || 'Gameweek', 30);
+  return { title: details ? `FPL deadline in ${lead === '24h' ? '24 hours' : '2 hours'}` : 'Reminder', body: details ? `${name} locks ${londonDayHM(dl)}. Tap to open FPL.` : 'Tap to open.', tag: `fpl-${ev.id}-${lead}`, open: { app: 'fantasy' } };
+}
+
+// House: things checked out (item.out) and due back on `date` (due) or before it (late, not older than 60 days).
+export function houseDue(items: any[], date: string): { today: any[]; late: any[] } {
+  const today: any[] = [], late: any[] = [];
+  const min = new Date(Date.parse(date + 'T12:00:00Z') - 60 * 86400000).toISOString().slice(0, 10);
+  for (const i of items || []) {
+    if (!i || i._deleted || !i.out || !i.out.due) continue;
+    if (i.out.due === date) today.push(i); else if (i.out.due < date && i.out.due >= min) late.push(i);
+  }
+  return { today, late };
+}
+export function housePayload(list: any[], details: boolean) {
+  const n = list.length;
+  if (!details) return { title: 'Reminder', body: 'Tap to open.', tag: 'house', open: { app: 'house', view: 'plan' } };
+  return { title: n === 1 ? `Put back: ${clip(list[0].name)}` : `${n} things to put back`, body: n === 1 ? `With ${clip(list[0].out.who || 'someone', 30)}. Tap to open House.` : list.slice(0, 3).map((i) => clip(i.name, 24)).join(', ') + (n > 3 ? ` and ${n - 3} more` : ''), tag: 'house', open: { app: 'house', view: 'plan' } };
+}
+
+// Food: reminders with a date. Two kinds are stored: a meal's own prep entries with a due date (meal.prep[{id,what,due}], ticked when the id is in meal.prepDone) and
+// reminders with no meal (week.reminders[{id,what,due,done}]). Automatic prep/defrost jobs have no stored date and are not included.
+export function foodDue(weeks: any[], date: string): { today: string[]; late: string[] } {
+  const today: string[] = [], late: string[] = [];
+  const min = new Date(Date.parse(date + 'T12:00:00Z') - 21 * 86400000).toISOString().slice(0, 10);
+  const add = (due: string, what: string) => { if (!due || !what) return; if (due === date) today.push(clip(what, 50)); else if (due < date && due >= min) late.push(clip(what, 50)); };
+  for (const w of weeks || []) {
+    if (!w || w._deleted) continue;
+    for (const r of Array.isArray(w.reminders) ? w.reminders : []) if (r && !r.done) add(r.due, r.what);
+    for (const m of Array.isArray(w.meals) ? w.meals : []) {
+      if (!m || m._deleted) continue;
+      const done = Array.isArray(m.prepDone) ? m.prepDone : [];
+      for (const p of Array.isArray(m.prep) ? m.prep : []) if (p && p.due && !done.includes(p.id)) add(p.due, p.what);
+    }
+  }
+  return { today, late };
+}
+export function foodPayload(list: string[], details: boolean) {
+  const n = list.length;
+  if (!details) return { title: 'Reminder', body: 'Tap to open.', tag: 'food', open: { app: 'larder', view: 'today' } };
+  return { title: n === 1 ? `Food: ${list[0]}` : `${n} Food reminders today`, body: n === 1 ? 'Tap to open Food.' : list.slice(0, 3).join('; ') + (n > 3 ? `; and ${n - 3} more` : ''), tag: 'food', open: { app: 'larder', view: 'today' } };
+}
+
+// Calendar: Google events for one day -> all-day titles and timed {time,title}, skipping cancelled and declined.
+export function summariseEvents(items: any[]): { allDay: string[]; timed: { time: string; title: string }[] } {
+  const allDay: string[] = [], timed: { time: string; title: string }[] = [];
+  for (const e of items || []) {
+    if (!e || e.status === 'cancelled') continue;
+    const me = Array.isArray(e.attendees) ? e.attendees.find((a: any) => a && a.self) : null;
+    if (me && me.responseStatus === 'declined') continue;
+    const title = clip(e.summary || '(no title)', 40);
+    if (e.start && e.start.date) allDay.push(title);
+    else if (e.start && e.start.dateTime) timed.push({ time: londonHM(new Date(e.start.dateTime)), title });
+  }
+  timed.sort((a, b) => a.time.localeCompare(b.time));
+  return { allDay, timed };
+}
+export function dailyPayload(x: { events: { allDay: string[]; timed: { time: string; title: string }[] } | null; food: { today: string[]; late: string[] }; house: { today: any[]; late: any[] } }, details: boolean) {
+  const nEv = x.events ? x.events.allDay.length + x.events.timed.length : 0, nFood = x.food.today.length + x.food.late.length, nHouse = x.house.today.length + x.house.late.length;
+  const total = nEv + nFood + nHouse;
+  if (!total) return null;
+  const open = { app: 'petecal' }, tag = 'daily';
+  if (!details) return { title: 'Your day', body: `You have ${plural(total, 'thing', 'things')} today. Tap to open.`, tag, open };
+  const parts: string[] = [];
+  if (nEv) parts.push(plural(nEv, 'event', 'events'));
+  if (nFood) parts.push(plural(nFood, 'reminder', 'reminders'));
+  if (nHouse) parts.push(`${nHouse} to put back`);
+  const lines: string[] = [];
+  if (x.events) {
+    if (x.events.allDay.length) lines.push('All day: ' + x.events.allDay.slice(0, 2).join(', '));
+    x.events.timed.slice(0, 3).forEach((t) => lines.push(`${t.time} ${t.title}`));
+    const shown = Math.min(x.events.allDay.length, 2) + Math.min(x.events.timed.length, 3);
+    if (nEv > shown) lines.push(`+${nEv - shown} more`);
+  }
+  if (x.food.late.length) lines.push(`${x.food.late.length} late reminder${x.food.late.length === 1 ? '' : 's'}`);
+  return { title: 'Today: ' + parts.join(', '), body: lines.join('. ') || 'Tap to open.', tag, open };
+}
