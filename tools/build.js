@@ -110,6 +110,7 @@ function walk(dir, rel, files) {
     const buf = fs.readFileSync(src);
     let outBuf = buf, stats = { htmlComments: 0, scripts: 0, styles: 0 };
     if (ext === '.html') outBuf = Buffer.from(await stripHtml(buf.toString('utf8'), rel, stats));
+    else if (ext === '.js' && rel === 'vendor/qrcode.js') { /* third-party library: copied unchanged (terser's output differs in syntax tree, which fails the proof) */ }
     else if (ext === '.js') outBuf = Buffer.from(await stripJs(buf.toString('utf8'), rel));
     else if (!COPY_AS_IS_EXT.has(ext)) { /* unknown type: copied unchanged */ }
     fs.writeFileSync(dst, outBuf);
