@@ -2,6 +2,7 @@
 // Actions: run (every minute, from pg_cron; header x-alerts-key), vapid and test (signed-in user's token). verify_jwt is OFF because the scheduler has no user token;
 // run checks the key held in pal_alerts_private, the other actions check the token themselves.
 // Tables: pal_alerts (settings, sub_<id>, sent_<key>), pal_alerts_private (push keys, cron_key; server only). Push keys are made here on first use.
+// v1.4 (2 Jan 2027): a sample with nothing due (House, Food, daily list) sends a clearly marked Example alert, so delivery can be tested on empty data.
 // v1.3 (2 Jan 2027): the Mandolin alert and its sample are Pete only (mandolinAllowed in logic.ts); the other alerts are per person: each person's own subscription, settings and (for the daily list) own Google login.
 // v1.2 (ALERTS-2, 2 Jan 2027): also FPL deadlines (ff_api_cache bootstrap), House put-backs (pal_house), Food reminders (pal_larder), and a daily list with today's Google Calendar events (server-held login in pal_google_auth). Everything is read only. test accepts kind fpl, house, food, daily.
 // v1.1 (2 Jan 2027): test can send the real Mandolin alert on request (kind 'mandolin'). Release 1 sends the Mandolin reminder only. Reads pal_mandolin (never writes it). See supabase/CHANGELOG.md.
@@ -96,9 +97,9 @@ async function sample(uid: string, kind: string): Promise<{ payload?: unknown; n
   const s = mergeSettings(sr[0] && sr[0].data), now = londonNow(new Date()), at = new Date();
   if (kind === 'mandolin') return mandolinAllowed(uid) ? { payload: mandolinPayload(s.details) } : { note: 'Not available.' };
   if (kind === 'fpl') { const ev = nextFplEvent(await fplEvents(), at); return ev ? { payload: fplPayload(ev, '2h', s.details) } : { note: 'No upcoming deadline found.' }; }
-  if (kind === 'house') { const h = houseDue(await houseItems(), now.date), l = h.today.concat(h.late); return l.length ? { payload: housePayload(l, s.details) } : { note: 'Nothing is due back today or late.' }; }
-  if (kind === 'food') { const f = foodDue(await foodWeeks(now.date), now.date), l = f.today.concat(f.late); return l.length ? { payload: foodPayload(l, s.details) } : { note: 'No Food reminders are due today or late.' }; }
-  if (kind === 'daily') { const p = await dailyFor(uid, now.date, s.details); return p ? { payload: p } : { note: 'Nothing on today (no events, reminders or put-backs).' }; }
+  if (kind === 'house') { const h = houseDue(await houseItems(), now.date), l = h.today.concat(h.late); return l.length ? { payload: housePayload(l, s.details) } : { payload: { title: 'Example: put back the drill', body: 'Nothing is due back, so this is an example. Tap to open House.', tag: 'house', open: { app: 'house', view: 'plan' } } }; }
+  if (kind === 'food') { const f = foodDue(await foodWeeks(now.date), now.date), l = f.today.concat(f.late); return l.length ? { payload: foodPayload(l, s.details) } : { payload: { title: 'Example: Food reminder', body: 'No reminders are due, so this is an example. Tap to open Food.', tag: 'food', open: { app: 'larder', view: 'today' } } }; }
+  if (kind === 'daily') { const p = await dailyFor(uid, now.date, s.details); return p ? { payload: p } : { payload: { title: 'Example: Today', body: 'Nothing on today, so this is an example. Tap to open.', tag: 'daily', open: { app: 'petecal' } } }; }
   return { note: 'Unknown sample.' };
 }
 
