@@ -1,0 +1,24 @@
+// Tests for pal-health-ingest logic. Invented numbers only: never put real health data in this file.
+import { parseStamp, sleepNights, dayFigures, lines } from '../supabase/functions/pal-health-ingest/logic.ts';
+let f = 0; const ok = (c, m) => { if (!c) { f++; console.log('FAIL', m); } };
+ok(parseStamp('30 Dec 2026 at 00:09').hm === 9, 'text date');
+ok(parseStamp('2 Jan 2027').day === '2027-01-02', 'date only');
+ok(parseStamp('2026-12-30T23:10:00').day === '2026-12-30', 'iso');
+ok(parseStamp('nonsense') === null, 'bad');
+const st = ['1 Jan 2027 at 23:30', '2 Jan 2027 at 00:10', '2 Jan 2027 at 00:40', '2 Jan 2027 at 03:00', '2 Jan 2027 at 03:20'].join('\n');
+const en = ['2 Jan 2027 at 00:10', '2 Jan 2027 at 00:40', '2 Jan 2027 at 03:00', '2 Jan 2027 at 03:20', '2 Jan 2027 at 06:40'].join('\n');
+const sg = ['Awake', 'Core', 'Deep', 'Awake', 'REM'].join('\n');
+const r = sleepNights(lines(st), lines(en), lines(sg));
+const n = r.nights['2027-01-02'];
+ok(r.ok && n, 'night keyed by wake day');
+ok(n.asleepMin === 30 + 140 + 200, 'asleep ' + n.asleepMin);
+ok(n.bed === '23:30' && n.wake === '06:40', 'bed/wake');
+ok(n.awakeMin === 40 + 20, 'awake');
+ok(n.awakenings === 1, 'awakenings ' + n.awakenings);
+ok(!sleepNights(['1 Jan 2027 at 23:30'], [], ['Core']).ok, 'length mismatch refused');
+const nap = sleepNights(['1 Jan 2027 at 14:00'], ['1 Jan 2027 at 14:20'], ['Core']);
+ok(Object.keys(nap.nights).length === 0, 'short nap ignored');
+const d = dayFigures({ date: '2027-01-02', steps: '8,420', weight: '', heart_rate: '61.234' });
+ok(d.day === '2027-01-02' && d.fig.steps === 8420 && d.fig.hrAvg === 61.2 && d.fig.weightKg === undefined, 'figures');
+console.log(f ? f + ' failed' : 'all passed');
+process.exit(f ? 1 : 0);
