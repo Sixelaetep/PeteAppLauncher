@@ -2,7 +2,7 @@
 // Actions: run (every minute, from pg_cron; header x-alerts-key), vapid and test (signed-in user's token). verify_jwt is OFF because the scheduler has no user token;
 // run checks the key held in pal_alerts_private, the other actions check the token themselves.
 // Tables: pal_alerts (settings, sub_<id>, sent_<key>), pal_alerts_private (push keys, cron_key; server only). Push keys are made here on first use.
-// Release 1 sends the Mandolin reminder only. Reads pal_mandolin (never writes it). See supabase/CHANGELOG.md.
+// v1.1 (2 Jan 2027): test can send the real Mandolin alert on request (kind 'mandolin'). Release 1 sends the Mandolin reminder only. Reads pal_mandolin (never writes it). See supabase/CHANGELOG.md.
 import webpush from 'npm:web-push@3.6.7';
 import { dueDaily, londonNow, mandolinNeeded, mandolinPayload, mergeSettings } from './logic.ts';
 
@@ -107,8 +107,12 @@ Deno.serve(async (req) => {
     if (!uid) return json({ error: 'unauthorised' }, 401);
     if (action === 'vapid') return json({ publicKey: (await vapid()).publicKey });
     if (action === 'test') {
-      const r = await sendTo(uid, { title: 'Alerts are on', body: 'This is a test alert from Pete Apps.', tag: 'test', open: null });
-      return json(r);
+      let payload: unknown = { title: 'Alerts are on', body: 'This is a test alert from Pete Apps.', tag: 'test', open: null };
+      if (b.kind === 'mandolin') {   // v1.1: send the real Mandolin alert now, whatever today's state (to test the look and the tap)
+        const sr = await rows(`pal_alerts?user_id=eq.${uid}&record_key=eq.settings&select=data`);
+        payload = mandolinPayload(mergeSettings(sr[0] && sr[0].data).details);
+      }
+      return json(await sendTo(uid, payload));
     }
     return json({ error: 'unknown_action' }, 400);
   } catch (e) { console.log('pal-alerts error', String((e as Error).message || e)); return json({ error: 'failed' }, 500); }

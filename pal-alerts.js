@@ -1,14 +1,14 @@
-/* pal-alerts.js v1.0.0 (ALERTS-1, launcher v12.206)
+/* pal-alerts.js v1.0.1 (ALERTS-1, launcher v12.206; v1.0.1 ALERTS-1b, launcher v12.207: every switch says On or Off and has clearly different colours; a line under Mandolin says what will happen next and why; Send the Mandolin alert now)
  * Phone alerts screen for the launcher (Pete only for now). Loaded on demand the first time Alerts is opened, and once after sign-in
  * on a device where alerts are already on (to re-create the push subscription if the system dropped it).
  * Talks to: table pal_alerts (records settings, sub_<id>) through PalSync.sbFetch; Edge Function pal-alerts (actions vapid, test).
- * Host (from the launcher): { token(), toast(msg), cfg: { SB_URL, SB_KEY } }
+ * Host (from the launcher): { token(), toast(msg), cfg: { SB_URL, SB_KEY }, mandolin() -> '' | 'done' | 'missed' | null (today's Mandolin state) }
  * Release 1: one alert type (Mandolin practice). The other types are stored with defaults in the same settings record for the next release.
  */
 (function () {
   'use strict';
   if (window.PalAlerts) return;
-  var VERSION = '1.0.0', FLAG = 'pal_alerts_dev', SEEN = 'pal_alerts_sub_seen';
+  var VERSION = '1.0.1', FLAG = 'pal_alerts_dev', SEEN = 'pal_alerts_sub_seen';
   var host = null, settings = null, saveT = null;
 
   function supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
@@ -29,8 +29,8 @@
   function saveSettings() { clearTimeout(saveT); saveT = setTimeout(function () { upsert('settings', settings).then(function (r) { if (!r.ok) host.toast('Could not save the alert settings'); }).catch(function () { host.toast('Could not save the alert settings'); }); }, 500); }
 
   /* ---- the server function ---- */
-  function fn(action) {
-    return fetch(host.cfg.SB_URL + '/functions/v1/pal-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + host.token(), apikey: host.cfg.SB_KEY }, body: JSON.stringify({ action: action }) })
+  function fn(action, extra) {
+    return fetch(host.cfg.SB_URL + '/functions/v1/pal-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + host.token(), apikey: host.cfg.SB_KEY }, body: JSON.stringify(Object.assign({ action: action }, extra || {})) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); });
   }
 
@@ -82,7 +82,7 @@
     '#alPanel .alr{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px}#alPanel .alr b{font-weight:600}' +
     '#alPanel button.alb{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--sep);background:var(--surface);color:var(--ink);font:600 14px var(--f);cursor:pointer}#alPanel button.alb.pri{background:var(--acc);color:var(--accTx);border-color:transparent}#alPanel button.alb:disabled{opacity:.5}' +
     '#alPanel input[type=time]{min-height:40px;border-radius:10px;border:1px solid var(--sep);background:var(--surface);color:var(--ink);font:600 15px var(--f);padding:0 8px}' +
-    '#alPanel .alsw{width:50px;height:30px;border-radius:15px;border:0;background:var(--sep);position:relative;cursor:pointer;flex:none}#alPanel .alsw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}#alPanel .alsw[aria-checked=true]{background:var(--acc)}#alPanel .alsw[aria-checked=true]::after{left:23px}';
+    '#alPanel .alsws{display:flex;align-items:center;gap:8px;flex:none}#alPanel .alsl{min-width:28px;font:700 13px var(--f);color:#6b7280}#alPanel .alsl.on{color:#15803d}#alPanel .alsw{width:52px;height:32px;border-radius:16px;border:2px solid #9ca3af;background:#d1d5db;position:relative;cursor:pointer;flex:none;padding:0}#alPanel .alsw::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .15s}#alPanel .alsw[aria-checked=true]{background:#16a34a;border-color:#15803d}#alPanel .alsw[aria-checked=true]::after{left:22px}';
   function ui() {
     var o = document.getElementById('alOverlay');
     if (!o) {
@@ -94,7 +94,8 @@
     return o;
   }
   function close() { var o = document.getElementById('alOverlay'); if (o) o.classList.remove('open'); }
-  function sw(id, on, label) { return '<button type="button" class="alsw" id="' + id + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"></button>'; }
+  function sw(id, on, label) { return '<span class="alsws"><span class="alsl' + (on ? ' on' : '') + '" id="' + id + 'L">' + (on ? 'On' : 'Off') + '</span><button type="button" class="alsw" id="' + id + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"></button></span>'; }
+  function setSw(b, on) { b.setAttribute('aria-checked', on ? 'true' : 'false'); var l = document.getElementById(b.id + 'L'); if (l) { l.textContent = on ? 'On' : 'Off'; l.className = 'alsl' + (on ? ' on' : ''); } }
   function render(dev, msg) {
     var p = document.getElementById('alPanel'); if (!p) return;
     var d = '', s = settings;
@@ -106,17 +107,31 @@
     p.innerHTML = '<div class="alh"><h2>Alerts</h2><button type="button" class="alb" id="alClose">Close</button></div>' +
       '<div class="alc">' + d + (msg ? '<p id="alMsg"><b>' + esc(msg) + '</b></p>' : '') + '</div>' +
       '<div class="alc"><div class="alr"><span><b>Mandolin practice</b><p style="margin:0">One alert at this time if today is not ticked or logged.</p></span>' + sw('alMandOn', s.mandolin.on, 'Mandolin practice alert') + '</div>' +
-      '<div class="alr"><span>Time</span><input type="time" id="alMandTime" value="' + esc(s.mandolin.time) + '"></div></div>' +
+      '<div class="alr"><span>Time</span><input type="time" id="alMandTime" value="' + esc(s.mandolin.time) + '"></div>' +
+      '<p id="alNext"><b>' + esc(nextText()) + '</b></p>' +
+      (dev.state === 'on' ? '<div class="alr"><span>See it without waiting</span><button type="button" class="alb" id="alMandNow">Send the Mandolin alert now</button></div>' : '') + '</div>' +
       '<div class="alc"><div class="alr"><span><b>Show details on the lock screen</b><p style="margin:0">Off: the alert just says Reminder.</p></span>' + sw('alDetails', s.details, 'Show details on the lock screen') + '</div></div>' +
       '<div class="alc"><p>Coming next: FPL deadlines, House put-backs, Food reminders and a daily list of the day. The times are kept here too.</p></div>';
     function $(i) { return document.getElementById(i); }
     $('alClose').onclick = close;
-    $('alMandOn').onclick = function () { settings.mandolin.on = !settings.mandolin.on; this.setAttribute('aria-checked', settings.mandolin.on ? 'true' : 'false'); saveSettings(); };
-    $('alDetails').onclick = function () { settings.details = !settings.details; this.setAttribute('aria-checked', settings.details ? 'true' : 'false'); saveSettings(); };
-    $('alMandTime').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { settings.mandolin.time = this.value; saveSettings(); } };
+    $('alMandOn').onclick = function () { settings.mandolin.on = !settings.mandolin.on; setSw(this, settings.mandolin.on); $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); };
+    $('alDetails').onclick = function () { settings.details = !settings.details; setSw(this, settings.details); saveSettings(); };
+    $('alMandTime').onchange = function () { if (/^\d\d:\d\d$/.test(this.value)) { settings.mandolin.time = this.value; $('alNext').innerHTML = '<b>' + esc(nextText()) + '</b>'; saveSettings(); } };
+    if ($('alMandNow')) $('alMandNow').onclick = function () { var b = this; b.disabled = true; upsert('settings', settings).then(function () { return fn('test', { kind: 'mandolin' }); }).then(function (r) { refresh(r.sent > 0 ? 'Sent. It should arrive in a few seconds; tap it to open Mandolin.' : 'No device accepted the alert. Turn alerts off and on again here.'); }, function () { refresh('Could not send it. Try again in a moment.'); }); };
     if ($('alOn')) $('alOn').onclick = function () { this.disabled = true; enableDevice().then(function () { return refresh('Alerts are on for this device. Tap "Send a test alert".'); }, function (e) { refresh(e && e.message === 'denied' ? 'Not allowed: notifications were declined.' : 'Could not turn alerts on. Try again in a moment.'); }); };
     if ($('alOff')) $('alOff').onclick = function () { this.disabled = true; disableDevice().then(function () { return refresh('Alerts are off for this device.'); }, function () { refresh('Could not turn alerts off.'); }); };
     if ($('alTest')) $('alTest').onclick = function () { var b = this; b.disabled = true; fn('test').then(function (r) { refresh(r.sent > 0 ? 'Test alert sent to ' + r.sent + (r.sent === 1 ? ' device.' : ' devices.') + ' It should arrive in a few seconds.' : 'No device accepted the alert. Turn alerts off and on again here.'); }, function () { refresh('The test could not be sent. Try again in a moment.'); }); };
+  }
+  /* What will happen next, and why (the alert is skipped when today is already ticked, missed or logged). */
+  function nextText() {
+    var m = settings.mandolin, now = new Date(), mins = now.getHours() * 60 + now.getMinutes(), t = (+m.time.slice(0, 2)) * 60 + (+m.time.slice(3, 5));
+    if (!m.on) return 'Off: no Mandolin alert will be sent.';
+    var st = null; try { st = host.mandolin ? host.mandolin() : null; } catch (e) {}
+    if (st === 'done') return 'Today is already ticked or logged, so no alert today. Next: tomorrow ' + m.time + '.';
+    if (st === 'missed') return 'Today is marked missed, so no alert today. Next: tomorrow ' + m.time + '.';
+    if (mins < t) return 'Next: today at ' + m.time + ' (if today is still not ticked or logged).';
+    if (mins < t + 10) return 'Due now: it is sent within a minute if today is not ticked or logged.';
+    return 'Today\'s time (' + m.time + ') has passed. Next: tomorrow ' + m.time + '.';
   }
   function refresh(msg) { return deviceState().then(function (d) { render(d, msg); }); }
   function open(h) {
