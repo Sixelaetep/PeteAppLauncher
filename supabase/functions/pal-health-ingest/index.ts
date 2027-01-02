@@ -1,4 +1,4 @@
-// pal-health-ingest (v0.1, capture stage): receives the daily Apple Health Shortcut and keeps the raw body in health_raw (last 30) so the format can be checked.
+// pal-health-ingest (v0.2, capture stage): receives the daily Apple Health Shortcut and keeps the raw body in health_raw (last 30) so the format can be checked.
 // Secrets: HEALTH_INGEST_KEY (header x-health-key), CURVE_USER_ID (owner). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
 // Private data: never log values; the body is stored only in health_raw.
 const URL_ = Deno.env.get('SUPABASE_URL')!;
@@ -14,7 +14,8 @@ function safeEq(a: string, b: string) {
 async function rest(path: string, init?: RequestInit) {
   const res = await fetch(`${URL_}/rest/v1/${path}`, { ...init, headers: { ...H, ...(init?.headers || {}) } });
   if (!res.ok) throw new Error(`${res.status}`);
-  return res.status === 204 ? null : await res.json();
+  const t = await res.text();
+  return t ? JSON.parse(t) : null; // an insert with return=minimal answers with an empty body
 }
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ status: 'error', error: 'POST only' }, 405);
