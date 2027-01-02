@@ -1,4 +1,4 @@
-/* gym-health.js 1.01 (HEALTH-3, 2 Jan 2027: stacked sleep-stage bars with tap detail, gym-day dots, Today block, #health link). 1.00 (HEALTH-2, 2 Jan 2027): the Health section of the Gym app. Private to one person: it reads `health_daily` with the signed-in user's own login, and the table's
+/* gym-health.js 1.02 (HEALTH-4, 2 Jan 2027: the Shortcut name is a setting, default Send_Daily_Health_Data). 1.01 (HEALTH-3, 2 Jan 2027: stacked sleep-stage bars with tap detail, gym-day dots, Today block, #health link). 1.00 (HEALTH-2, 2 Jan 2027): the Health section of the Gym app. Private to one person: it reads `health_daily` with the signed-in user's own login, and the table's
  * row security returns nothing for anyone else, so the Health tab stays hidden for everyone but its owner. Nothing is written from here; the Shortcut writes through pal-health-ingest.
  * Display only: patterns and plain numbers, no scores, no causes. Gym passes in two readers (manual weights, gym session dates) so nothing is logged twice.
  * A copy of the last read is kept in the device store (rebuildable) so the tab opens offline. Targets (steps, hours asleep) live in this browser only. */
@@ -6,8 +6,8 @@
   'use strict';
   var CACHE = 'gym_health_cache_v1', TGT = 'gym_health_targets_v1';
   var host = null, rows = [], hooks = {}, range = 14, loaded = false, shownTab = false, err = '', sel = null;
-  var targets = { steps: 8000, sleepH: 7 };
-  try { var t = JSON.parse(localStorage.getItem(TGT) || 'null'); if (t) { targets.steps = +t.steps || 8000; targets.sleepH = +t.sleepH || 7; } } catch (e) {}
+  var targets = { steps: 8000, sleepH: 7, shortcut: 'Send_Daily_Health_Data' };
+  try { var t = JSON.parse(localStorage.getItem(TGT) || 'null'); if (t) { targets.steps = +t.steps || 8000; targets.sleepH = +t.sleepH || 7; if (t.shortcut) targets.shortcut = String(t.shortcut); } } catch (e) {}
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var store = function () { return window.PalStore || { getItem: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, setItem: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} } }; };
@@ -127,7 +127,7 @@
     var hr7 = all.slice(-14).map(function (d) { return d.hr; });
     var gd = {}; try { (hooks.sessionDates && hooks.sessionDates() || []).forEach(function (d) { gd[d] = 1; }); } catch (e) {}
     var today = all[all.length - 1];
-    var h = '<div class="gh-tabs">' + [14, 30, 60].map(function (n) { return '<button class="' + (range === n ? 'on' : '') + '" onclick="GymHealth.setRange(' + n + ')">' + n + ' days</button>'; }).join('') + '<a class="gh-btn" href="shortcuts://run-shortcut?name=' + encodeURIComponent('Send Daily Health Data') + '">Send now</a></div>';
+    var h = '<div class="gh-tabs">' + [14, 30, 60].map(function (n) { return '<button class="' + (range === n ? 'on' : '') + '" onclick="GymHealth.setRange(' + n + ')">' + n + ' days</button>'; }).join('') + '<a class="gh-btn" href="shortcuts://run-shortcut?name=' + encodeURIComponent(targets.shortcut) + '">Send now</a></div>';
     var ago = today && today.at ? today.at : null;
     h += '<div class="card"><div class="gh-h">Today</div><div class="gh-big">' + (today && today.steps != null ? today.steps.toLocaleString('en-GB') + ' steps' : 'No steps yet') + '</div><div class="gh-sub">' + (today && today.steps != null ? Math.round(today.steps / targets.steps * 100) + '% of your ' + targets.steps.toLocaleString('en-GB') + ' target' : '') + (last ? '<br>Last night ' + hm(last.sleep.asleepMin) + ' asleep' : '') + '<br>' + (ago ? 'Data last sent ' + new Date(ago).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'Use Send now to refresh') + '</div></div>';
     h += '<div class="gh-grid">';
@@ -140,7 +140,7 @@
     h += '<div class="card"><div class="gh-h">What the numbers show</div>' + patterns(all).map(function (p) { return '<div class="gh-ins">' + esc(p) + '</div>'; }).join('') + '<div class="gh-note">These are patterns in your own data, not a diagnosis, and one thing lining up with another does not mean it caused it. If poor sleep keeps going, your GP can help.</div></div>';
     h += '<div class="card"><div class="gh-h">Steps · ' + range + ' days</div>' + bars(shown, function (d) { return d.steps; }, function (d) { return d.steps >= targets.steps; }, Math.max(targets.steps * 1.6, 12000), targets.steps, 'Steps') + '<div class="gh-note">Bright bars reached your ' + targets.steps.toLocaleString('en-GB') + ' target.</div></div>';
     h += '<div class="card"><div class="gh-h">Nights</div>' + all.filter(function (d) { return d.sleep; }).slice(-range).reverse().slice(0, 30).map(function (d) { var s = d.sleep; return '<div class="gh-row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span>' + short(d.day) + ' · ' + s.bed + ' to ' + s.wake + '</span><b>' + hm(s.asleepMin) + ' asleep</b></div><div style="font-size:11.5px;color:var(--ink3);margin-top:2px">Deep ' + s.deepMin + ' · Core ' + s.coreMin + ' · REM ' + s.remMin + ' · Awake ' + s.awakeMin + ' min</div></div>'; }).join('') + '</div>';
-    h += '<div class="card"><div class="gh-h">Targets</div><div class="gh-set"><label>Steps a day <input id="ghTs" type="number" min="1000" step="500" value="' + targets.steps + '" onchange="GymHealth.setTargets()"></label><label>Hours asleep <input id="ghTh" type="number" min="4" max="12" step="0.25" value="' + targets.sleepH + '" onchange="GymHealth.setTargets()"></label></div><div class="gh-note">Kept on this device only.</div></div>';
+    h += '<div class="card"><div class="gh-h">Targets</div><div class="gh-set"><label>Steps a day <input id="ghTs" type="number" min="1000" step="500" value="' + targets.steps + '" onchange="GymHealth.setTargets()"></label><label>Hours asleep <input id="ghTh" type="number" min="4" max="12" step="0.25" value="' + targets.sleepH + '" onchange="GymHealth.setTargets()"></label><label>Shortcut name <input id="ghTn" type="text" style="width:190px" value="' + esc(targets.shortcut) + '" onchange="GymHealth.setTargets()"></label></div><div class="gh-note">Kept on this device only.</div></div>';
     host.innerHTML = h;
   }
 
@@ -165,7 +165,7 @@
     if (e.origin === location.origin && e.data && e.data.type === 'PAL_OPEN' && e.data.view === 'health') { try { if (window.switchTab && $('tab-health')) switchTab('health'); } catch (x) {} }
   });
   window.GymHealth = {
-    VERSION: '1.01',
+    VERSION: '1.02',
     init: function (h) {
       hooks = h || {}; host = $('ghHost');
       try { var c = JSON.parse(store().getItem(CACHE) || 'null'); if (c && c.length) { rows = c; showTab(); } } catch (e) {}
@@ -178,6 +178,7 @@
     setTargets: function () {
       var a = +($('ghTs') || {}).value, b = +($('ghTh') || {}).value;
       if (a >= 1000) targets.steps = Math.round(a); if (b >= 4 && b <= 12) targets.sleepH = b;
+      var nm = (($('ghTn') || {}).value || '').trim(); if (nm) targets.shortcut = nm;
       try { localStorage.setItem(TGT, JSON.stringify(targets)); } catch (e) {}
       render();
     }
