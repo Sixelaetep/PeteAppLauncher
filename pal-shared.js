@@ -1815,7 +1815,7 @@ window.PalShared = (function () {
     } catch (e) {}
   })();
 
-  api.VERSION = '1.28.0';   // 1.28.0 (DEVICE-1, 29 Dec 2026): a push cut off by the browser ('Load failed') is removed from the error log when the next push to that table succeeds (PalLog.resolve); PalContract.pullCloud opts.ignore skips named rows quietly. Additive. // 1.27.0 (PETECAL-1, 28 Dec 2026): PalRail icon tile 'petecal' added (display only). // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
+  api.VERSION = '1.30.0';   // 1.28.0 (DEVICE-1, 29 Dec 2026): a push cut off by the browser ('Load failed') is removed from the error log when the next push to that table succeeds (PalLog.resolve); PalContract.pullCloud opts.ignore skips named rows quietly. Additive. // 1.27.0 (PETECAL-1, 28 Dec 2026): PalRail icon tile 'petecal' added (display only). // 1.25.0 (STORAGE-2, 27 Dec 2026): PalSync.cacheSet reports a refused write through PalShared.writeFailure (the warning bar); nothing else changes. // 1.26.0 (UNI-1, 27 Dec 2026): PalRail 1.3.0 injects PalUnify, one shape for the left panel and the phone bar in every app; .pal-fab corners 14px.
    // (older)    // 1.19.0 (CLEAN-HOME, 27 Dec 2026): PalXmas (Xmas mode, lights and snow overlay) removed from every app
   api.SECTIONS = { config: '1.2', sync: '1.14', utils: 'unversioned', contract: '1.4', bridge: '1.1', restore: '1.1', ui: '1.3', app: '1.0', log: '1.0' };
   api.app = { register: appRegister, addPart: appAddPart, get: appGet, label: appLabel, VERSION: 1 };
