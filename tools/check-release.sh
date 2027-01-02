@@ -41,8 +41,8 @@ for f in *.html; do
   [ "$f" = index.html ] && continue
   tv=$(grep -o -m1 "<title>[^<]*" "$f" | grep -o "v[0-9][0-9.]*" | head -1 | tr -d v)
   [ -z "$tv" ] && continue
-  grep -o ">[[:space:]]*v[0-9][0-9]*\.[0-9][0-9]*[[:space:]]*\(<\|·\|&middot;\)" "$f" | grep -o "[0-9][0-9.]*" | sort -u | while read -r sv; do
-    [ "$sv" = "$tv" ] || echo "CHECK FAILED: $f shows v$sv on screen but its title is v$tv"
+  perl -0pe 's/<!--.*?-->//gs; s#/\*.*?\*/##gs' "$f" | grep -E "^[[:space:]]*<" | sed -E "s#<!--.*-->##g; s#/\*.*\*/##g; s#//[^\"]*\$##" | grep -vE "function|=>|var |let |const " | grep -oE "(^|[^?=A-Za-z0-9.])v[0-9]+\.[0-9]+([^0-9.]|$)" | grep -oE "[0-9]+\.[0-9]+" | sort -u | while read -r sv; do
+    [ "$sv" = "$tv" ] || echo "CHECK FAILED: $f shows v$sv in its page text but its title is v$tv"
   done
 done | grep . && fail=1
 
