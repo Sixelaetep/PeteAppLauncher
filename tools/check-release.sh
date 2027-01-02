@@ -46,6 +46,16 @@ for f in *.html; do
   done
 done | grep . && fail=1
 
+# 4c. Each app's page title version must equal its PAL_APP_VERSION, and pal-shared.js's own VERSION must equal the newest version named in its comments.
+for f in *.html; do
+  tv=$(grep -o -m1 "<title>[^<]*" "$f" | grep -o "v[0-9][0-9.]*" | head -1 | tr -d v)
+  av=$(grep -o "PAL_APP_VERSION *= *'[0-9.]*'" "$f" | head -1 | grep -o "[0-9][0-9.]*")
+  if [ -n "$tv" ] && [ -n "$av" ] && [ "$tv" != "$av" ]; then say "$f title is v$tv but PAL_APP_VERSION is $av"; fi
+done
+sv=$(grep -o "api.VERSION = '[0-9.]*'" pal-shared.js | grep -o "[0-9][0-9.]*")
+nv=$(grep -oE "(//|/\*) [0-9]+\.[0-9]+\.[0-9]+" pal-shared.js | grep -oE "[0-9.]+$" | sort -V | tail -1)
+[ "$sv" = "$nv" ] || say "pal-shared.js VERSION is $sv but its comments name $nv as the newest"
+
 # 5. No conflict markers in any shipped file.
 grep -l '^<<<<<<< \|^>>>>>>> ' *.html *.js 2>/dev/null | while read -r f; do echo "CHECK FAILED: conflict markers in $f"; done | grep . && fail=1
 
