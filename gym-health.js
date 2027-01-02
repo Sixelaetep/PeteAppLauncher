@@ -1,11 +1,11 @@
-/* gym-health.js 1.00 (HEALTH-2, 2 Jan 2027): the Health section of the Gym app. Private to one person: it reads `health_daily` with the signed-in user's own login, and the table's
+/* gym-health.js 1.01 (HEALTH-3, 2 Jan 2027: stacked sleep-stage bars with tap detail, gym-day dots, Today block, #health link). 1.00 (HEALTH-2, 2 Jan 2027): the Health section of the Gym app. Private to one person: it reads `health_daily` with the signed-in user's own login, and the table's
  * row security returns nothing for anyone else, so the Health tab stays hidden for everyone but its owner. Nothing is written from here; the Shortcut writes through pal-health-ingest.
  * Display only: patterns and plain numbers, no scores, no causes. Gym passes in two readers (manual weights, gym session dates) so nothing is logged twice.
  * A copy of the last read is kept in the device store (rebuildable) so the tab opens offline. Targets (steps, hours asleep) live in this browser only. */
 (function () {
   'use strict';
   var CACHE = 'gym_health_cache_v1', TGT = 'gym_health_targets_v1';
-  var host = null, rows = [], hooks = {}, range = 14, loaded = false, shownTab = false, err = '';
+  var host = null, rows = [], hooks = {}, range = 14, loaded = false, shownTab = false, err = '', sel = null;
   var targets = { steps: 8000, sleepH: 7 };
   try { var t = JSON.parse(localStorage.getItem(TGT) || 'null'); if (t) { targets.steps = +t.steps || 8000; targets.sleepH = +t.sleepH || 7; } } catch (e) {}
   var $ = function (id) { return document.getElementById(id); };
@@ -52,11 +52,44 @@
     return s + '</svg>';
   }
 
+  var COL = { deep: '#5B7CFA', core: '#8DA4F7', rem: '#B58CF5', awake: 'var(--ink4)' };
+  function sleepBars(days, gd) {
+    var W = 520, H = 96, n = days.length, bw = W / n, mx = 540;
+    days.forEach(function (d) { if (d.sleep) mx = Math.max(mx, d.sleep.asleepMin + d.sleep.awakeMin); });
+    var y = function (m) { return H - m / mx * H; };
+    var s = '<svg viewBox="0 0 ' + W + ' ' + (H + 28) + '" style="width:100%;display:block" role="img" aria-label="Sleep stages by night">';
+    s += '<line x1="0" x2="' + W + '" y1="' + y(targets.sleepH * 60) + '" y2="' + y(targets.sleepH * 60) + '" stroke="var(--ink4)" stroke-dasharray="3 3"/>';
+    days.forEach(function (d, i) {
+      var x = i * bw + Math.min(2, bw * .15), w = Math.max(2, bw - 2 * Math.min(2, bw * .15)), base = H;
+      if (d.sleep) {
+        var u = d.sleep;
+        [['deep', u.deepMin], ['core', u.coreMin], ['rem', u.remMin], ['awake', u.awakeMin]].forEach(function (p) {
+          var hh = (p[1] || 0) / mx * H; if (hh <= 0) return; base -= hh;
+          s += '<rect x="' + x + '" y="' + base + '" width="' + w + '" height="' + hh + '" fill="' + COL[p[0]] + '" opacity="' + (p[0] === 'awake' ? .45 : 1) + '"' + (sel === d.day ? ' stroke="var(--ink)" stroke-width="1"' : '') + '/>';
+        });
+        s += '<rect x="' + (i * bw) + '" y="0" width="' + bw + '" height="' + H + '" fill="transparent" style="cursor:pointer" onclick="GymHealth.pick(\'' + d.day + '\')"/>';
+      }
+      if (gd[prevDay(d.day)]) s += '<circle cx="' + (i * bw + bw / 2) + '" cy="' + (H + 22) + '" r="2.6" fill="var(--accent)"/>';
+      var step = n > 30 ? 10 : n > 14 ? 5 : 2;
+      if (i % step === 0) s += '<text x="' + (i * bw + bw / 2) + '" y="' + (H + 12) + '" fill="var(--ink4)" font-size="9" text-anchor="middle">' + short(d.day) + '</text>';
+    });
+    return s + '</svg>';
+  }
+  function legend() {
+    var k = function (c, t, o) { return '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><i style="width:10px;height:10px;border-radius:2px;background:' + c + ';opacity:' + (o || 1) + ';display:inline-block"></i>' + t + '</span>'; };
+    return '<div class="gh-note">' + k(COL.deep, 'Deep') + k(COL.core, 'Core') + k(COL.rem, 'REM') + k(COL.awake, 'Awake', .45) + '<span style="display:inline-flex;align-items:center;gap:4px"><i style="width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block"></i>after a gym day</span></div>';
+  }
+  function detail(all) {
+    var d = all.filter(function (x) { return x.day === sel && x.sleep; })[0];
+    if (!d) return '<div class="gh-note">Tap a bar to see that night.</div>';
+    var u = d.sleep;
+    return '<div class="gh-ins"><b>' + short(d.day) + '</b>: bed ' + u.bed + ', up ' + u.wake + '. ' + hm(u.asleepMin) + ' asleep: Deep ' + u.deepMin + ' min, Core ' + u.coreMin + ' min, REM ' + u.remMin + ' min. Awake ' + u.awakeMin + ' min over ' + u.awakenings + ' waking spells.</div>';
+  }
   function mergedDays() {
     var manual = {}; try { (hooks.weights && hooks.weights() || []).forEach(function (w) { if (w.date && w.weightKg) manual[w.date] = +w.weightKg; }); } catch (e) {}
     return rows.map(function (r) {
       var d = r.data || {}, wt = manual[r.day] != null ? manual[r.day] : (d.weightKg != null ? d.weightKg : null);
-      return { day: r.day, sleep: d.sleep || null, steps: d.steps != null ? d.steps : null, weight: wt, hr: d.hrAvg != null ? d.hrAvg : null };
+      return { day: r.day, at: d.at || null, sleep: d.sleep || null, steps: d.steps != null ? d.steps : null, weight: wt, hr: d.hrAvg != null ? d.hrAvg : null };
     }).sort(function (a, b) { return a.day < b.day ? -1 : 1; });
   }
 
@@ -95,16 +128,18 @@
     var gd = {}; try { (hooks.sessionDates && hooks.sessionDates() || []).forEach(function (d) { gd[d] = 1; }); } catch (e) {}
     var today = all[all.length - 1];
     var h = '<div class="gh-tabs">' + [14, 30, 60].map(function (n) { return '<button class="' + (range === n ? 'on' : '') + '" onclick="GymHealth.setRange(' + n + ')">' + n + ' days</button>'; }).join('') + '<a class="gh-btn" href="shortcuts://run-shortcut?name=' + encodeURIComponent('Send Daily Health Data') + '">Send now</a></div>';
+    var ago = today && today.at ? today.at : null;
+    h += '<div class="card"><div class="gh-h">Today</div><div class="gh-big">' + (today && today.steps != null ? today.steps.toLocaleString('en-GB') + ' steps' : 'No steps yet') + '</div><div class="gh-sub">' + (today && today.steps != null ? Math.round(today.steps / targets.steps * 100) + '% of your ' + targets.steps.toLocaleString('en-GB') + ' target' : '') + (last ? '<br>Last night ' + hm(last.sleep.asleepMin) + ' asleep' : '') + '<br>' + (ago ? 'Data last sent ' + new Date(ago).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'Use Send now to refresh') + '</div></div>';
     h += '<div class="gh-grid">';
     h += '<div class="card"><div class="gh-h">Sleep · last night</div><div class="gh-big">' + (last ? hm(last.sleep.asleepMin) : '—') + '</div>' + spark(all.filter(function (d) { return d.sleep; }).slice(-14).map(function (d) { return d.sleep.asleepMin; }), 'var(--accent)') + '<div class="gh-sub">' + (last ? (last.day === today.day ? 'Last night' : short(last.day)) + ' · bed ' + last.sleep.bed + ' · up ' + last.sleep.wake : 'No sleep recorded yet') + (sl.length ? '<br>14-night average ' + hm(avg(sl)) : '') + '</div></div>';
     h += '<div class="card"><div class="gh-h">Steps' + (today && today.steps != null ? ' · ' + (today.day === new Date().toISOString().slice(0, 10) ? 'today' : short(today.day)) : '') + '</div><div class="gh-big">' + (today && today.steps != null ? today.steps.toLocaleString('en-GB') : '—') + '</div>' + spark(all.slice(-14).map(function (d) { return d.steps; }), 'var(--ink2)') + '<div class="gh-sub">' + (st7.length ? '7-day average ' + Math.round(avg(st7)).toLocaleString('en-GB') : '') + '</div></div>';
     h += '<div class="card"><div class="gh-h">Weight</div><div class="gh-big">' + (wts.length ? wts[wts.length - 1].weight + ' kg' : '—') + '</div>' + spark(wts.slice(-14).map(function (d) { return d.weight; }), 'var(--ink2)') + '<div class="gh-sub">' + (wts.length ? short(wts[wts.length - 1].day) + ' · your own Gym entries win' : 'No weight in Health yet') + '</div></div>';
     h += '<div class="card"><div class="gh-h">Average heart rate</div><div class="gh-big">' + (hr7.filter(Boolean).length ? Math.round(avg(hr7.filter(Boolean))) + ' bpm' : '—') + '</div>' + spark(hr7, 'var(--ink2)') + '<div class="gh-sub">Average over each day, 14 days</div></div>';
     h += '</div>';
-    h += '<div class="card"><div class="gh-h">Time asleep · ' + range + ' nights</div>' + bars(shown, function (d) { return d.sleep ? d.sleep.asleepMin : null; }, function (d) { return gd[prevDay(d.day)]; }, 600, targets.sleepH * 60, 'Time asleep') + '<div class="gh-note">Bright bars follow a gym day. The dashed line is your ' + targets.sleepH + ' h target. A guide, not a pass mark.</div></div>';
+    h += '<div class="card"><div class="gh-h">Sleep by night · ' + range + ' nights</div>' + sleepBars(shown, gd) + legend() + detail(all) + '<div class="gh-note">Stage times are estimated by your watch. The dashed line is your ' + targets.sleepH + ' h target for time asleep (Deep, Core and REM). A guide, not a pass mark.</div></div>';
     h += '<div class="card"><div class="gh-h">What the numbers show</div>' + patterns(all).map(function (p) { return '<div class="gh-ins">' + esc(p) + '</div>'; }).join('') + '<div class="gh-note">These are patterns in your own data, not a diagnosis, and one thing lining up with another does not mean it caused it. If poor sleep keeps going, your GP can help.</div></div>';
     h += '<div class="card"><div class="gh-h">Steps · ' + range + ' days</div>' + bars(shown, function (d) { return d.steps; }, function (d) { return d.steps >= targets.steps; }, Math.max(targets.steps * 1.6, 12000), targets.steps, 'Steps') + '<div class="gh-note">Bright bars reached your ' + targets.steps.toLocaleString('en-GB') + ' target.</div></div>';
-    h += '<div class="card"><div class="gh-h">Nights</div>' + all.filter(function (d) { return d.sleep; }).slice(-range).reverse().slice(0, 30).map(function (d) { var s = d.sleep; return '<div class="gh-row"><span>' + short(d.day) + ' · ' + s.bed + ' to ' + s.wake + '</span><span><b>' + hm(s.asleepMin) + '</b> asleep · ' + s.awakeMin + ' min awake</span></div>'; }).join('') + '</div>';
+    h += '<div class="card"><div class="gh-h">Nights</div>' + all.filter(function (d) { return d.sleep; }).slice(-range).reverse().slice(0, 30).map(function (d) { var s = d.sleep; return '<div class="gh-row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span>' + short(d.day) + ' · ' + s.bed + ' to ' + s.wake + '</span><b>' + hm(s.asleepMin) + ' asleep</b></div><div style="font-size:11.5px;color:var(--ink3);margin-top:2px">Deep ' + s.deepMin + ' · Core ' + s.coreMin + ' · REM ' + s.remMin + ' · Awake ' + s.awakeMin + ' min</div></div>'; }).join('') + '</div>';
     h += '<div class="card"><div class="gh-h">Targets</div><div class="gh-set"><label>Steps a day <input id="ghTs" type="number" min="1000" step="500" value="' + targets.steps + '" onchange="GymHealth.setTargets()"></label><label>Hours asleep <input id="ghTh" type="number" min="4" max="12" step="0.25" value="' + targets.sleepH + '" onchange="GymHealth.setTargets()"></label></div><div class="gh-note">Kept on this device only.</div></div>';
     host.innerHTML = h;
   }
@@ -112,6 +147,7 @@
   function showTab() {
     if (shownTab) return; shownTab = true;
     var b = $('tab-health'); if (b) b.style.display = '';
+    try { if (location.hash === '#health' && window.switchTab) switchTab('health'); } catch (e) {}   // the reminder opens Gym on this tab
   }
   function load() {
     if (!(window.PalSync && PalSync.hasSession && PalSync.hasSession())) return Promise.resolve();
@@ -124,8 +160,12 @@
       render();
     }).catch(function (e) { err = 'Could not refresh (' + (e && e.message || 'offline') + ').'; loaded = true; render(); });
   }
+  // The launcher opens Gym on a section with pxOpen('gym', { view: 'health' }), which posts { type: 'PAL_OPEN', view: 'health' } to this page (an alert tap uses the same route).
+  window.addEventListener('message', function (e) {
+    if (e.origin === location.origin && e.data && e.data.type === 'PAL_OPEN' && e.data.view === 'health') { try { if (window.switchTab && $('tab-health')) switchTab('health'); } catch (x) {} }
+  });
   window.GymHealth = {
-    VERSION: '1.00',
+    VERSION: '1.01',
     init: function (h) {
       hooks = h || {}; host = $('ghHost');
       try { var c = JSON.parse(store().getItem(CACHE) || 'null'); if (c && c.length) { rows = c; showTab(); } } catch (e) {}
@@ -134,6 +174,7 @@
     refresh: load,
     onShow: function () { render(); load(); },
     setRange: function (n) { range = n; render(); },
+    pick: function (d) { sel = sel === d ? null : d; render(); },
     setTargets: function () {
       var a = +($('ghTs') || {}).value, b = +($('ghTh') || {}).value;
       if (a >= 1000) targets.steps = Math.round(a); if (b >= 4 && b <= 12) targets.sleepH = b;
