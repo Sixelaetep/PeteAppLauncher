@@ -1,0 +1,3 @@
+-- 045: rollback note for 044. The tables cannot be rebuilt from SQL alone: restore the table structure from
+-- an older schema export (000-export-schema.sql output) and reload rows from the two JSON backups in the
+-- shared project folder (supabase/backups/). Nothing in any app reads these tables.
